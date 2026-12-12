@@ -1,0 +1,142 @@
+// Package cli provides the command-line interface of tfpal.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/suzuki-shunsuke/cobra-util/cobrautil"
+	"github.com/suzuki-shunsuke/cobra-util/jsonschema"
+	"github.com/suzuki-shunsuke/go-error-with-exit-code/ecerror"
+	"github.com/suzuki-shunsuke/slog-util/slogutil"
+	schema "github.com/suzuki-shunsuke/tfpal/json-schema"
+	"github.com/suzuki-shunsuke/tfpal/pkg/command"
+)
+
+// ExitCodeUpdated is the exit code when tfpal updates files without other errors.
+// 2 isn't used because the Go runtime exits with 2 on a panic or a fatal error.
+const ExitCodeUpdated = 3
+
+const (
+	outputText = "text"
+	outputJSON = "json"
+)
+
+// Run creates and executes the tfpal command.
+func Run(ctx context.Context, logger *slogutil.Logger, env *cobrautil.Env) error {
+	return newCommand(logger, env, nil).ExecuteContext(ctx) //nolint:wrapcheck,contextcheck
+}
+
+type globalFlags struct {
+	logLevel string
+}
+
+// newCommand builds the command tree.
+// executor is used in tests to replace the execution of terraform. nil means os/exec.
+func newCommand(logger *slogutil.Logger, env *cobrautil.Env, executor command.Executor) *cobra.Command {
+	gf := &globalFlags{}
+	cmd := &cobra.Command{
+		Use:   "tfpal",
+		Short: "Restrict Terraform providers to a central allow list. https://github.com/suzuki-shunsuke/tfpal",
+		Long: `tfpal restricts the Terraform and OpenTofu providers and their versions to a central allow list.
+
+  tfpal generate: generate tf-provider-allowlist-lock.yaml from tf-provider-allowlist.yaml
+  tfpal lock: generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml
+
+Run 'terraform init -lockfile=readonly' after 'tfpal lock'.
+See https://github.com/suzuki-shunsuke/tfpal for details.`,
+	}
+	cmd.PersistentFlags().StringVar(&gf.logLevel, "log-level", "", "log level (debug, info, warn, error)")
+	cobrautil.Envs(cmd.PersistentFlags(), "log-level", "TFPAL_LOG_LEVEL")
+	if executor == nil {
+		executor = &command.Command{Stderr: env.Stderr, Logger: logger.Logger}
+	}
+	cmd.AddCommand(
+		newGenerateCommand(logger, env, gf, executor),
+		newLockCommand(logger, env, gf, executor),
+	)
+	jsonschema.With(cmd, schema.Schema)
+	return cobrautil.Command(env, cmd, &cobrautil.Options{})
+}
+
+// commonFlags is the flags of generate and lock.
+type commonFlags struct {
+	tfCommand string
+	output    string
+}
+
+func (cf *commonFlags) set(fs *pflag.FlagSet) {
+	fs.StringVar(&cf.tfCommand, "terraform-command", "terraform", "terraform or tofu")
+	cobrautil.Envs(fs, "terraform-command", "TFPAL_TERRAFORM_COMMAND")
+	fs.StringVar(&cf.output, "output", outputText, "the output format (text or json). json outputs the result to stdout in JSON")
+	cobrautil.Envs(fs, "output", "TFPAL_OUTPUT")
+}
+
+func (cf *commonFlags) validateOutput() error {
+	if cf.output != outputText && cf.output != outputJSON {
+		return fmt.Errorf("--output must be text or json, but got %s", cf.output)
+	}
+	return nil
+}
+
+func validateTFCommand(tfCommand string) error {
+	if tfCommand != "terraform" && tfCommand != "tofu" {
+		return fmt.Errorf("--terraform-command must be terraform or tofu, but got %s", tfCommand)
+	}
+	return nil
+}
+
+func setLogLevel(logger *slogutil.Logger, gf *globalFlags) error {
+	if gf.logLevel == "" {
+		return nil
+	}
+	if err := logger.SetLevel(gf.logLevel); err != nil {
+		return fmt.Errorf("set the log level: %w", err)
+	}
+	return nil
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("output the result as JSON: %w", err)
+	}
+	return nil
+}
+
+// printErrors prints error messages for the text output.
+func printErrors(w io.Writer, title string, errs []string) {
+	if len(errs) == 0 {
+		return
+	}
+	if title == "" && len(errs) == 1 {
+		fmt.Fprintln(w, "ERROR "+errs[0])
+		return
+	}
+	if title == "" {
+		title = "errors"
+	}
+	lines := make([]string, len(errs))
+	for i, e := range errs {
+		lines[i] = "- " + e
+	}
+	fmt.Fprintf(w, "ERROR %s:\n%s\n", title, strings.Join(lines, "\n"))
+}
+
+// exitError returns the error representing the exit code.
+// The messages are already output, so the error has no message.
+func exitError(hasError, updated bool) error {
+	if hasError {
+		return cobrautil.ErrSilent
+	}
+	if updated {
+		return ecerror.Wrap(cobrautil.ErrSilent, ExitCodeUpdated)
+	}
+	return nil
+}

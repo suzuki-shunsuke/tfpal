@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/suzuki-shunsuke/tfpal/pkg/allowlist/file",
+  "$ref": "#/$defs/File",
+  "$defs": {
+    "AllowedProvider": {
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "The provider address with the hostname in lower case",
+          "examples": [
+            "registry.terraform.io/hashicorp/null"
+          ]
+        },
+        "versions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Single versions like 6.13.0. Ranges and prerelease versions aren't supported"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "provider",
+        "versions"
+      ]
+    },
+    "File": {
+      "properties": {
+        "platforms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "minItems": 1,
+          "description": "Platforms whose h1: hashes are recorded. Include the platform of CI (usually linux_amd64) and of developers' machines"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/AllowedProvider"
+          },
+          "type": "array",
+          "description": "Allowed providers and their versions"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "platforms",
+        "providers"
+      ]
+    }
+  }
+}

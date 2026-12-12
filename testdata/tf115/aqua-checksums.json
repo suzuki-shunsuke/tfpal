@@ -1,0 +1,34 @@
+{
+  "checksums": [
+    {
+      "id": "http/releases.hashicorp.com/terraform/1.15.6/terraform_1.15.6_darwin_amd64.zip",
+      "checksum": "EC7E3C2D314B5B0C975B6F7F8C6094D1806CB98F64F79E6F971CC87F786EB6E0",
+      "algorithm": "sha256"
+    },
+    {
+      "id": "http/releases.hashicorp.com/terraform/1.15.6/terraform_1.15.6_darwin_arm64.zip",
+      "checksum": "8D4C6791A744332BC7CA3962C61AB2ED8E5D25A7299F176F5EDFFB9CB525E85F",
+      "algorithm": "sha256"
+    },
+    {
+      "id": "http/releases.hashicorp.com/terraform/1.15.6/terraform_1.15.6_linux_amd64.zip",
+      "checksum": "A7150D3B0E1B5C466AD42E8C499954A3C54645F8B56B385FA025D34F7E88FAA9",
+      "algorithm": "sha256"
+    },
+    {
+      "id": "http/releases.hashicorp.com/terraform/1.15.6/terraform_1.15.6_linux_arm64.zip",
+      "checksum": "404C9CFA43728D31005F6E7A848B8A7CC701320067D9D87D8850031A5BEB37B0",
+      "algorithm": "sha256"
+    },
+    {
+      "id": "http/releases.hashicorp.com/terraform/1.15.6/terraform_1.15.6_windows_amd64.zip",
+      "checksum": "56B4D3A157E346F8FC1E94254D0A944E6FEC81F58DDD43EB274B8E0EBB56E334",
+      "algorithm": "sha256"
+    },
+    {
+      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.599.0/registry.yaml",
+      "checksum": "60B03E1C70778C1DA33C48F4E2BC73FC8B23AC3BC8CCF33FD2F6EF1411B202DB",
+      "algorithm": "sha256"
+    }
+  ]
+}

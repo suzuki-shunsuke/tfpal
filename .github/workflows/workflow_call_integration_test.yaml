@@ -1,0 +1,40 @@
+---
+name: integration test
+on:
+  workflow_call:
+
+jobs:
+  integration-test:
+    # Go modules are downloaded by the gomodule job in the caller workflow
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      # Use only the modules downloaded in the gomodule job.
+      # Fail instead of silently downloading modules without Takumi Guard.
+      GOPROXY: "off"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore Go modules
+        uses: suzuki-shunsuke/download-go-module-action/restore@v0.0.10
+
+      - uses: aquaproj/aqua-installer@v4.2.1
+        with:
+          aqua_version: v2.66.1
+        env:
+          AQUA_GITHUB_TOKEN: ${{github.token}}
+      - run: go install ./cmd/tfpal
+      # Run generate, lock, lock --check, and terraform init -lockfile=readonly
+      # with terraform, tofu, and Terraform v1.15.6 against the real registries.
+      - run: bash scripts/integration-test.sh
+        env:
+          AQUA_GITHUB_TOKEN: ${{github.token}}

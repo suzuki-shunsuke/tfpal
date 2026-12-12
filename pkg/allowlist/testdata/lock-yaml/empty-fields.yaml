@@ -1,0 +1,11 @@
+# This file is generated. Don't edit it.
+platforms:
+  - "linux_amd64"
+providers:
+  - provider: "registry.terraform.io/hashicorp/null"
+    versions:
+      - version: "3.2.3"
+        zh: []
+        h1: {}
+  - provider: "registry.terraform.io/hashicorp/time"
+    versions: []
