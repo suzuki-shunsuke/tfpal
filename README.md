@@ -8,9 +8,6 @@ tfpal (Terraform Provider Allow List) restricts the Terraform and OpenTofu provi
 
 So a pull request can't use a provider or a version which the central repository doesn't allow, and can't add it to the allow list in the same pull request.
 
-This is the CLI version of the Provider Allow List feature of [tfaction](https://github.com/suzuki-shunsuke/tfaction), for repositories which don't use tfaction.
-The file formats are the same as tfaction's.
-
 ## Install
 
 Download a binary from [GitHub Releases](https://github.com/suzuki-shunsuke/tfpal/releases), or build it:
@@ -295,14 +292,6 @@ If you pass multiple directories and some are updated while others fail, `tfpal 
 
 Commit `.terraform.lock.hcl` of the directories where `terraform test` runs (don't ignore it by `.gitignore`), and pass each test root module to `tfpal lock`.
 `TF_CLI_ARGS_init=-backend=false` works there because they have no backend block.
-
-## Differences from tfaction
-
-- `tfpal lock` doesn't run the final `terraform init -lockfile=readonly`. Run it yourself
-- `tfpal lock --check` doesn't list the required providers, while tfaction lists them outside pull requests too (see [--check](#--check))
-- tfpal doesn't fetch the lock file from GitHub and doesn't commit files. It reports updates by the exit code 3
-- Paths of `tfpal generate` are relative to the current directory, not to the root of the repository
-- tfpal rejects unknown fields in the YAML files
 
 ## Differences from tfprovidercheck
 
