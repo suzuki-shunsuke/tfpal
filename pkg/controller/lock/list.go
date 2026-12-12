@@ -66,8 +66,11 @@ func (lr *lister) cleanup() []string {
 		errs = append(errs, err.Error())
 	}
 	// Remove the lock file written by the fallback of Terraform v1.15.
-	if err := lr.removeLockFile(); err != nil {
-		errs = append(errs, err.Error())
+	// If the original lock file isn't moved aside, the path is still the original, so it must not be removed.
+	if !lr.exists || lr.moved {
+		if err := lr.removeLockFile(); err != nil {
+			errs = append(errs, err.Error())
+		}
 	}
 	if lr.moved {
 		if err := os.Rename(lr.backupFile(), lr.lockFile); err != nil {
@@ -98,6 +101,12 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 			requirements = nil
 		}
 	}()
+	// A backup left by a killed tfpal may be the only copy of the lock file.
+	if _, err := os.Lstat(lr.backupFile()); err == nil {
+		return nil, []string{lr.backupFile() + " exists. It may be left by tfpal killed while listing providers. Restore it to " + lr.lockFile + " or remove it"}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, []string{fmt.Sprintf("check %s: %s", lr.backupFile(), err)}
+	}
 	pluginDir, err := os.MkdirTemp(lr.ctrl.TempDir, "tfpal-empty-plugin-dir-")
 	if err != nil {
 		return nil, []string{"create a temporary plugin directory: " + err.Error()}

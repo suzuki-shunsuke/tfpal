@@ -226,6 +226,42 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 		assertCleaned(t, dir, tempDir)
 	})
 
+	t.Run("keeps the lock file if it fails before moving it aside", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeLock(t, dir, expectedLock)
+		ctrl, _ := newController(t, &fakeExecutor{t: t})
+		ctrl.TempDir = filepath.Join(t.TempDir(), "not-found")
+		results := ctrl.Run(t.Context(), newParam(dir))
+		if len(results[0].Errors) == 0 {
+			t.Fatal("an error must be returned")
+		}
+		if got, _ := readLock(t, dir); got != expectedLock {
+			t.Fatalf("the lock file must be kept: %q", got)
+		}
+	})
+
+	t.Run("fails if a backup of the lock file exists", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeLock(t, dir, expectedLock)
+		if err := os.WriteFile(filepath.Join(dir, ".terraform.lock.hcl.tfpal-backup"), []byte("backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctrl, _ := newController(t, &fakeExecutor{t: t})
+		results := ctrl.Run(t.Context(), newParam(dir))
+		if len(results[0].Errors) != 1 || !strings.Contains(results[0].Errors[0], "tfpal-backup exists") {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		if got, _ := readLock(t, dir); got != expectedLock {
+			t.Fatalf("the lock file must be kept: %q", got)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, ".terraform.lock.hcl.tfpal-backup"))
+		if err != nil || string(b) != "backup" {
+			t.Fatalf("the backup must be kept: %q %v", b, err)
+		}
+	})
+
 	t.Run("keeps a symbolic link to the lock file", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
