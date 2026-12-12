@@ -18,6 +18,10 @@ trap 'rm -rf "$WORK"' EXIT
 
 PLATFORM="$(go env GOOS)_$(go env GOARCH)"
 
+# The test runs terraform and tofu in temporary directories outside the repository,
+# where aqua doesn't find aqua/aqua.yaml.
+export AQUA_GLOBAL_CONFIG="$ROOT/aqua/aqua.yaml${AQUA_GLOBAL_CONFIG:+:$AQUA_GLOBAL_CONFIG}"
+
 fail() {
   echo "::error::$*" >&2
   exit 1
