@@ -45,7 +45,10 @@ type Controller struct {
 	TempDir string
 }
 
-const filePermission = 0o644
+const (
+	filePermission     = 0o644
+	tempFilePermission = 0o600
+)
 
 // Run generates the lock file.
 // Errors, including the cancellation of the context, are returned in Result.Errors.
@@ -77,7 +80,7 @@ func (c *Controller) Run(ctx context.Context, param *Param) *Result {
 		c.Logger.Info(param.LockFile + " is up to date")
 		return result
 	}
-	if err := os.WriteFile(param.LockFile, []byte(rendered), filePermission); err != nil {
+	if err := os.WriteFile(param.LockFile, []byte(rendered), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
 		result.Errors = append(result.Errors, fmt.Sprintf("write %s: %s", param.LockFile, err))
 		return result
 	}
@@ -260,7 +263,7 @@ func (c *Controller) lockProvider(ctx context.Context, param *Param, provider, v
   }
 }
 `, path.Base(provider), provider, version)
-	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(mainTF), filePermission); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(mainTF), tempFilePermission); err != nil {
 		return nil, fmt.Errorf("write main.tf: %w", err)
 	}
 	result, err := c.Executor.Exec(ctx, param.TFCommand, &command.Param{
