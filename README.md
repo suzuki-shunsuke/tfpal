@@ -21,13 +21,13 @@ go install github.com/suzuki-shunsuke/tfpal/cmd/tfpal@latest
 ```mermaid
 flowchart LR
   A[tf-provider-allowlist.yaml] -->|tfpal generate| B[tf-provider-allowlist-lock.yaml]
-  B -->|fetch from the default branch| C[tfpal lock]
+  B -->|fetch from a trusted location| C[tfpal lock]
   C --> D[.terraform.lock.hcl]
   D -->|terraform init -lockfile=readonly| E[providers]
 ```
 
 1. In the central repository, people write the allowed providers and versions in `tf-provider-allowlist.yaml`, and `tfpal generate` writes their hashes to `tf-provider-allowlist-lock.yaml`. The change is reviewed and merged
-1. In a repository using Terraform, CI fetches `tf-provider-allowlist-lock.yaml` from the default branch of the central repository, and `tfpal lock` generates `.terraform.lock.hcl` from it
+1. In a repository using Terraform, CI fetches `tf-provider-allowlist-lock.yaml` from a trusted location (e.g. the default branch of the central repository), and `tfpal lock` generates `.terraform.lock.hcl` from it
 1. CI runs `terraform init -lockfile=readonly`, which fails if a provider isn't in `.terraform.lock.hcl` or its hash doesn't match
 
 ## Files
@@ -116,7 +116,7 @@ The hashes of versions and platforms already in the lock file are kept, so a pac
 `tfpal lock` generates `.terraform.lock.hcl` of root modules from `tf-provider-allowlist-lock.yaml`.
 
 ```sh
-# Pass the file fetched from the default branch of the central repository (see Security)
+# Pass the file fetched from a trusted location, e.g. the default branch of the central repository (see Security)
 tfpal lock "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml" aws/foo aws/bar
 ```
 
@@ -193,7 +193,7 @@ tfpal protects you only if the following premises hold.
 
 ## Fetch tf-provider-allowlist-lock.yaml
 
-tfpal doesn't fetch the file. Get it from the default branch of the central repository, e.g. by GitHub CLI:
+tfpal doesn't fetch the file. Get it from a trusted location (see Security). For example, get it from the default branch of the central repository by GitHub CLI:
 
 ```sh
 gh api "repos/<owner>/<repo>/contents/tf-provider-allowlist-lock.yaml" \
