@@ -1,0 +1,154 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+	"github.com/suzuki-shunsuke/cobra-util/cobrautil"
+	"github.com/suzuki-shunsuke/slog-util/slogutil"
+	"github.com/suzuki-shunsuke/tfpal/pkg/allowlist"
+	"github.com/suzuki-shunsuke/tfpal/pkg/command"
+	"github.com/suzuki-shunsuke/tfpal/pkg/controller/lock"
+)
+
+type lockResult struct {
+	Errors      []string          `json:"errors"`
+	Directories []*lock.DirResult `json:"directories"`
+}
+
+func newLockCommand(logger *slogutil.Logger, env *cobrautil.Env, gf *globalFlags, executor command.Executor) *cobra.Command {
+	cf := &commonFlags{}
+	var check bool
+	cmd := &cobra.Command{
+		Use:   "lock [--check] <allowlist-lock-file> [dir ...]",
+		Short: "Generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml",
+		Long: `Generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml.
+
+The first argument is the path to tf-provider-allowlist-lock.yaml. "-" reads it from stdin.
+Pass the file got from a reviewed place, such as the default branch of the central repository.
+Don't pass the file in the checkout of a pull request, which the pull request can change.
+The other arguments are the directories to process. The default is the current directory.
+
+By default, tfpal lists the providers required by the configuration and the state
+by running 'terraform init' with an empty plugin directory and 'terraform providers',
+selects the allowed versions, and updates .terraform.lock.hcl.
+The backend is initialized, so the credentials of the backend are required.
+
+With --check, tfpal only checks .terraform.lock.hcl with tf-provider-allowlist-lock.yaml without running terraform.
+
+Run 'terraform init -lockfile=readonly' after this command.
+Don't run it if this command exits with 1.
+
+Exit codes:
+  0: .terraform.lock.hcl satisfies the allow list
+  3: .terraform.lock.hcl is created or updated
+  1: other errors`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			if err := cf.validateOutput(); err != nil {
+				return err
+			}
+			result := runLock(c.Context(), args, cf, check, logger, gf, env, executor)
+			hasError, updated := result.status()
+			if cf.output == outputJSON {
+				if err := writeJSON(env.Stdout, result); err != nil {
+					return err
+				}
+			} else {
+				result.print(env.Stderr)
+			}
+			return exitError(hasError, updated)
+		},
+	}
+	fs := cmd.Flags()
+	cf.set(fs)
+	fs.BoolVar(&check, "check", false, "only check .terraform.lock.hcl without running terraform")
+	return cmd
+}
+
+func lockParam(args []string, cf *commonFlags, check bool, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env) (*lock.Param, error) {
+	if len(args) == 0 {
+		return nil, errors.New("the path to tf-provider-allowlist-lock.yaml is required: tfpal lock [--check] <allowlist-lock-file> [dir ...]")
+	}
+	if !check {
+		if err := validateTFCommand(cf.tfCommand); err != nil {
+			return nil, err
+		}
+	}
+	if err := setLogLevel(logger, gf); err != nil {
+		return nil, err
+	}
+	lockName := args[0]
+	var content []byte
+	var err error
+	if lockName == "-" {
+		lockName = "stdin"
+		content, err = io.ReadAll(env.Stdin)
+	} else {
+		content, err = os.ReadFile(lockName)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the provider allowlist lock file %s: %w", lockName, err)
+	}
+	lockFile, err := allowlist.ParseLockFile(content, lockName)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	dirs := args[1:]
+	if len(dirs) == 0 {
+		dirs = []string{"."}
+	}
+	return &lock.Param{
+		TFCommand: cf.tfCommand,
+		Check:     check,
+		Lock:      lockFile,
+		LockName:  lockName,
+		Dirs:      dirs,
+		Getenv:    env.Getenv,
+	}, nil
+}
+
+func runLock(ctx context.Context, args []string, cf *commonFlags, check bool, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env, executor command.Executor) *lockResult {
+	result := &lockResult{Errors: []string{}, Directories: []*lock.DirResult{}}
+	param, err := lockParam(args, cf, check, logger, gf, env)
+	if err != nil {
+		result.Errors = append(result.Errors, err.Error())
+		return result
+	}
+	ctrl := &lock.Controller{Executor: executor, Logger: logger.Logger}
+	result.Directories = ctrl.Run(ctx, param)
+	if ctx.Err() != nil {
+		result.Errors = append(result.Errors, "canceled: "+ctx.Err().Error())
+	}
+	return result
+}
+
+// status returns whether there are errors and whether files are updated.
+func (r *lockResult) status() (bool, bool) {
+	hasError := len(r.Errors) > 0
+	updated := false
+	for _, d := range r.Directories {
+		if len(d.Errors) > 0 {
+			hasError = true
+		}
+		if d.Updated {
+			updated = true
+		}
+	}
+	return hasError, updated
+}
+
+func (r *lockResult) print(w io.Writer) {
+	printErrors(w, "", r.Errors)
+	for _, d := range r.Directories {
+		title := d.Title
+		if title == "" {
+			title = d.Dir
+		}
+		printErrors(w, title, d.Errors)
+	}
+}

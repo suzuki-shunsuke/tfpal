@@ -1,0 +1,12 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aquaproj/aqua/v2.66.1/json-schema/aqua-yaml.json
+# Terraform v1.15.6 installs the providers required by the configuration before initializing the backend,
+# so tfpal lock takes a fallback path with it. The integration test uses this version to test the path.
+checksum:
+  enabled: true
+  require_checksum: true
+registries:
+  - type: standard
+    ref: v4.599.0
+packages:
+  - name: hashicorp/terraform@v1.15.6
