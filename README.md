@@ -10,7 +10,20 @@ So a pull request can't use a provider or a version which the central repository
 
 ## Install
 
-Download a binary from [GitHub Releases](https://github.com/suzuki-shunsuke/tfpal/releases), or build it:
+Homebrew:
+
+```sh
+brew install --cask suzuki-shunsuke/tfpal/tfpal
+```
+
+Scoop:
+
+```sh
+scoop bucket add suzuki-shunsuke https://github.com/suzuki-shunsuke/scoop-bucket
+scoop install tfpal
+```
+
+Or download a binary from [GitHub Releases](https://github.com/suzuki-shunsuke/tfpal/releases), or build it:
 
 ```sh
 go install github.com/suzuki-shunsuke/tfpal/cmd/tfpal@latest

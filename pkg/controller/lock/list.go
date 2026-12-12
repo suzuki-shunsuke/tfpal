@@ -185,7 +185,7 @@ func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, 
 		lr.title = allowlistErrorTitle(lr.dir, lr.param.LockName)
 		return "", errs
 	}
-	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.param.TFCommand, providers)), filePermission); err != nil {
+	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.param.TFCommand, providers)), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
 		return "", []string{fmt.Sprintf("write %s: %s", lr.lockFile, err)}
 	}
 	result, err := lr.exec(ctx, "init", "-input=false", "-lockfile=readonly")

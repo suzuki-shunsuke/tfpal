@@ -159,7 +159,7 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 		c.Logger.Info(result.LockFile+" satisfies the provider allowlist", "allowlist_lock_file", param.LockName)
 		return
 	}
-	if err := os.WriteFile(result.LockFile, []byte(content), filePermission); err != nil {
+	if err := os.WriteFile(result.LockFile, []byte(content), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
 		result.Errors = append(result.Errors, fmt.Sprintf("write %s: %s", result.LockFile, err))
 		return
 	}
