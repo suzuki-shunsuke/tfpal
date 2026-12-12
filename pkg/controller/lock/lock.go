@@ -136,19 +136,21 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 		param:    param,
 		dir:      result.Dir,
 		lockFile: result.LockFile,
-		original: current,
 		exists:   exists,
 		existing: existing,
 	}
 	requirements, errs := lr.list(ctx)
 	if len(errs) > 0 {
-		result.Title = "failed to list the providers required by " + result.Dir
+		result.Title = lr.title
+		if result.Title == "" {
+			result.Title = "failed to list the providers required by " + result.Dir
+		}
 		result.Errors = append(result.Errors, errs...)
 		return
 	}
 	providers, errs := allowlist.CheckRequirements(requirements, param.Lock, existing)
 	if len(errs) > 0 {
-		result.Title = fmt.Sprintf("The providers of %s don't satisfy the provider allowlist (%s)", result.Dir, param.LockName)
+		result.Title = allowlistErrorTitle(result.Dir, param.LockName)
 		result.Errors = append(result.Errors, errs...)
 		return
 	}
@@ -163,4 +165,8 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 	}
 	result.Updated = true
 	c.Logger.Warn(result.LockFile+" is updated from the provider allowlist", "allowlist_lock_file", param.LockName)
+}
+
+func allowlistErrorTitle(dir, lockName string) string {
+	return fmt.Sprintf("The providers of %s don't satisfy the provider allowlist (%s)", dir, lockName)
 }

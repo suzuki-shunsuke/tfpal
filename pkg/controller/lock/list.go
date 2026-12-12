@@ -19,13 +19,15 @@ type lister struct {
 	dir   string
 	// lockFile is the path to .terraform.lock.hcl.
 	lockFile string
-	// original is the content of the existing .terraform.lock.hcl.
-	original string
 	// exists is true if .terraform.lock.hcl exists.
 	exists bool
 	// existing is the parsed providers of the existing .terraform.lock.hcl.
 	existing  []*allowlist.LockedHCLProvider
 	pluginDir string
+	// moved is true if the lock file is moved aside.
+	moved bool
+	// title describes the errors returned by list.
+	title string
 }
 
 func (lr *lister) exec(ctx context.Context, args ...string) (*command.Result, error) {
@@ -43,6 +45,11 @@ func (lr *lister) removePluginPath() error {
 	return nil
 }
 
+// backupFile is the path where the lock file is moved aside during the listing.
+func (lr *lister) backupFile() string {
+	return lr.lockFile + ".tfpal-backup"
+}
+
 func (lr *lister) removeLockFile() error {
 	if err := os.Remove(lr.lockFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove %s: %w", lr.lockFile, err)
@@ -58,12 +65,14 @@ func (lr *lister) cleanup() []string {
 	if err := lr.removePluginPath(); err != nil {
 		errs = append(errs, err.Error())
 	}
-	if lr.exists {
-		if err := os.WriteFile(lr.lockFile, []byte(lr.original), filePermission); err != nil {
+	// Remove the lock file written by the fallback of Terraform v1.15.
+	if err := lr.removeLockFile(); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if lr.moved {
+		if err := os.Rename(lr.backupFile(), lr.lockFile); err != nil {
 			errs = append(errs, fmt.Sprintf("restore %s: %s", lr.lockFile, err))
 		}
-	} else if err := lr.removeLockFile(); err != nil {
-		errs = append(errs, err.Error())
 	}
 	if lr.pluginDir != "" {
 		if err := os.RemoveAll(lr.pluginDir); err != nil {
@@ -95,9 +104,12 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 	}
 	lr.pluginDir = pluginDir
 	if lr.exists {
-		if err := lr.removeLockFile(); err != nil {
-			return nil, []string{err.Error()}
+		// The lock file is renamed instead of being removed and written again,
+		// so that a symbolic link and the file mode are kept.
+		if err := os.Rename(lr.lockFile, lr.backupFile()); err != nil {
+			return nil, []string{fmt.Sprintf("move %s aside: %s", lr.lockFile, err)}
 		}
+		lr.moved = true
 	}
 	initResult, err := lr.exec(ctx, "init", "-input=false", "-plugin-dir="+pluginDir)
 	if err != nil {
@@ -161,6 +173,7 @@ func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, 
 	}
 	providers, errs := allowlist.CheckRequirements(allowlist.ParseInitJSON(jsonResult.Stdout), lr.param.Lock, lr.existing)
 	if len(errs) > 0 {
+		lr.title = allowlistErrorTitle(lr.dir, lr.param.LockName)
 		return "", errs
 	}
 	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.param.TFCommand, providers)), filePermission); err != nil {

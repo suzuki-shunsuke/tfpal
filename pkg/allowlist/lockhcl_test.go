@@ -139,3 +139,36 @@ provider "registry.opentofu.org/hashicorp/random" {
 		t.Fatal(diff)
 	}
 }
+
+func TestParseLockHCL_unexpected(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"two labels": `provider "registry.terraform.io/hashicorp/null" "x" {
+  version = "3.2.3"
+}
+`,
+		"another block type": `module "x" {
+}
+`,
+		"an unknown attribute": `provider "registry.terraform.io/hashicorp/null" {
+  version = "3.2.3"
+  foo     = "bar"
+}
+`,
+		"a nested block": `provider "registry.terraform.io/hashicorp/null" {
+  version = "3.2.3"
+  foo {}
+}
+`,
+		"a top level attribute": `foo = "bar"
+`,
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := allowlist.ParseLockHCL([]byte(content), "l"); err == nil {
+				t.Fatal("an error must be returned")
+			}
+		})
+	}
+}

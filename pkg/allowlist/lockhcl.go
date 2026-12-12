@@ -60,6 +60,16 @@ func hashesAttr(attrs hclsyntax.Attributes) ([]string, error) {
 }
 
 func parseProviderBlock(block *hclsyntax.Block) (*LockedHCLProvider, error) {
+	if len(block.Body.Blocks) > 0 {
+		return nil, fmt.Errorf("unexpected block %s", block.Body.Blocks[0].Type)
+	}
+	for attr := range block.Body.Attributes {
+		switch attr {
+		case "version", "constraints", "hashes":
+		default:
+			return nil, fmt.Errorf("unexpected attribute %s", attr)
+		}
+	}
 	p := &LockedHCLProvider{Provider: block.Labels[0]}
 	version, ok, err := stringAttr(block.Body.Attributes, "version")
 	if err != nil {
@@ -92,9 +102,17 @@ func ParseLockHCL(content []byte, name string) ([]*LockedHCLProvider, error) {
 		return nil, fmt.Errorf("parse %s: unexpected body type", name)
 	}
 	providers := make([]*LockedHCLProvider, 0, len(body.Blocks))
+	// Reject what Terraform doesn't accept, so that `tfpal lock --check` doesn't pass a lock file
+	// which tfpal reads differently from Terraform.
+	for attr := range body.Attributes {
+		return nil, fmt.Errorf("parse %s: unexpected attribute %s", name, attr)
+	}
 	for _, block := range body.Blocks {
-		if block.Type != "provider" || len(block.Labels) != 1 {
-			continue
+		if block.Type != "provider" {
+			return nil, fmt.Errorf("parse %s: unexpected block type %s", name, block.Type)
+		}
+		if len(block.Labels) != 1 {
+			return nil, fmt.Errorf("parse %s: a provider block must have one label, but got %d", name, len(block.Labels))
 		}
 		p, err := parseProviderBlock(block)
 		if err != nil {

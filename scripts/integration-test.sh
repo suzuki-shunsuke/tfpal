@@ -156,6 +156,7 @@ EOF
     address = "http://127.0.0.1:9/state"'
   cp "$WORK/lock.hcl" .terraform.lock.hcl
   expect_exit 0 "$TFPAL" lock --check "$central"
+  cmp .terraform.lock.hcl "$WORK/lock.hcl" || fail "--check must not change the lock file"
   if [ -e .terraform ]; then
     fail "--check must not create .terraform"
   fi

@@ -67,7 +67,12 @@ func (c *Command) Exec(ctx context.Context, name string, param *Param) (*Result,
 	// Interrupt the command instead of killing it so that Terraform can stop gracefully.
 	// It is killed if it doesn't exit within waitDelay.
 	cmd.Cancel = func() error {
-		return cmd.Process.Signal(os.Interrupt)
+		err := cmd.Process.Signal(os.Interrupt)
+		if err == nil || errors.Is(err, os.ErrProcessDone) {
+			return err //nolint:wrapcheck
+		}
+		// Windows doesn't support sending os.Interrupt.
+		return cmd.Process.Kill()
 	}
 	cmd.WaitDelay = waitDelay
 	dir := param.Dir

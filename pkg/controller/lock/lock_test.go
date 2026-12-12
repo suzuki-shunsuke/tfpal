@@ -141,6 +141,9 @@ func assertCleaned(t *testing.T, dir, tempDir string) {
 	if _, err := os.Stat(filepath.Join(dir, ".terraform", "modules.json")); err != nil {
 		t.Errorf("the other contents of .terraform must be kept: %v", err)
 	}
+	if _, err := os.Lstat(filepath.Join(dir, ".terraform.lock.hcl.tfpal-backup")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the lock file moved aside must be restored: %v", err)
+	}
 	entries, err := os.ReadDir(tempDir)
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +222,37 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 		got, _ := readLock(t, dir)
 		if got != expectedLock {
 			t.Fatalf("the lock file is changed: %s", got)
+		}
+		assertCleaned(t, dir, tempDir)
+	})
+
+	t.Run("keeps a symbolic link to the lock file", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		shared := filepath.Join(t.TempDir(), "shared.hcl")
+		if err := os.WriteFile(shared, []byte(expectedLock), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(shared, filepath.Join(dir, ".terraform.lock.hcl")); err != nil {
+			t.Fatal(err)
+		}
+		exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+			"init": initCreatingPluginPath,
+			"providers": func(string, []string, int) (*command.Result, error) {
+				return &command.Result{Stdout: providersOutput}, nil
+			},
+		}}
+		ctrl, tempDir := newController(t, exec)
+		results := ctrl.Run(t.Context(), newParam(dir))
+		if results[0].Updated || len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		fi, err := os.Lstat(filepath.Join(dir, ".terraform.lock.hcl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("the symbolic link must be kept")
 		}
 		assertCleaned(t, dir, tempDir)
 	})

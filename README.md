@@ -4,7 +4,7 @@ tfpal (Terraform Provider Allow List) restricts the Terraform and OpenTofu provi
 
 - A central repository manages the allowed providers and versions (`tf-provider-allowlist.yaml`) and their hashes (`tf-provider-allowlist-lock.yaml`)
 - `tfpal lock` generates and checks `.terraform.lock.hcl` of each root module only from the allowed versions and hashes
-- `terraform init -lockfile=readonly` installs only providers whose hashes are in `.terraform.lock.hcl`
+- `terraform init -lockfile=readonly` fails if a required provider isn't in `.terraform.lock.hcl` or its hash doesn't match. A missing provider may be downloaded before init fails, but it isn't run as long as the job stops on the failure
 
 So a pull request can't use a provider or a version which the central repository doesn't allow, and can't add it to the allow list in the same pull request.
 
@@ -82,11 +82,12 @@ tfpal generate [flags]
 tfpal lock [--check] [flags] <allowlist-lock-file> [dir ...]
 tfpal version
 tfpal completion <shell>
+tfpal json-schema
 ```
 
 Common flags of `generate` and `lock`:
 
-- `--terraform-command` (`TFPAL_TERRAFORM_COMMAND`): `terraform` (default) or `tofu`
+- `--terraform-command` (`TFPAL_TERRAFORM_COMMAND`): `terraform` (default) or `tofu`. `tfpal lock --check` doesn't use it
 - `--output` (`TFPAL_OUTPUT`): `text` (default) or `json`. `json` outputs the result to stdout as JSON
 - `--log-level` (`TFPAL_LOG_LEVEL`): the log level
 
@@ -118,7 +119,8 @@ The hashes of versions and platforms already in the lock file are kept, so a pac
 `tfpal lock` generates `.terraform.lock.hcl` of root modules from `tf-provider-allowlist-lock.yaml`.
 
 ```sh
-tfpal lock tf-provider-allowlist-lock.yaml aws/foo aws/bar
+# Pass the file fetched from the default branch of the central repository (see Security)
+tfpal lock "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml" aws/foo aws/bar
 ```
 
 The first argument is the path to `tf-provider-allowlist-lock.yaml` (`-` reads stdin). The other arguments are the directories (default: the current directory). tfpal processes them in order and continues after a failure.
@@ -176,7 +178,7 @@ The default is the update mode, not `--check`, so that forgetting the flag doesn
 }
 ```
 
-- `errors` and `directories` are always output. The top level `errors` has errors before processing directories, such as an invalid lock YAML
+- `errors` and `directories` are always output. The top level `errors` has errors which don't belong to a directory: errors before processing directories, such as an invalid lock YAML, and the cancellation by a signal
 - A directory succeeded if its `errors` is empty
 - tfpal outputs one JSON after parsing flags. If flags can't be parsed, or tfpal panics, JSON may not be output. Treat no JSON as a failure
 - Adding fields is a compatible change
@@ -187,7 +189,8 @@ tfpal protects you only if the following premises hold.
 
 - Pass `tf-provider-allowlist-lock.yaml` got from a reviewed place, such as the default branch of the central repository. Don't pass the file in the checkout of a pull request: the pull request could add a provider to it and use the provider in the same pull request. This applies even if the central repository itself has root modules
 - If you fetch the file from a ref other than the default branch, use a protected branch or a protected tag. Never the head branch of a pull request or `refs/pull/N/head`
-- Always run `terraform init -lockfile=readonly` after `tfpal lock`, in CI
+- Always run `terraform init -lockfile=readonly` after `tfpal lock`, in CI, and stop the job if it fails
+- Protect the workflow files by review (e.g. CODEOWNERS or a ruleset), and give the credentials of the backend and the cloud only to workflows which a pull request can't change. Otherwise a pull request could remove the `tfpal lock` step or `-lockfile=readonly`
 - Don't run `terraform init` if `tfpal lock` exits with 1. Then `.terraform.lock.hcl` is restored and may contain versions or hashes which aren't allowed, and `terraform init -lockfile=readonly` only checks that the providers match `.terraform.lock.hcl`. Fail on any exit code other than 0 and 3
 - Don't set `dev_overrides` in the CLI configuration in CI, and don't run `terraform providers lock` in the repositories using tfpal
 
@@ -242,7 +245,8 @@ A commit pushed with `GITHUB_TOKEN` doesn't trigger workflows. Push it with a Gi
     gh api "repos/<owner>/<repo>/contents/tf-provider-allowlist-lock.yaml" \
       -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
   env:
-    GH_TOKEN: ${{ github.token }} # A token which can read the central repository
+    # github.token can't read other private repositories. Use a token which can read the central repository, e.g. a GitHub App token
+    GH_TOKEN: ${{ steps.token.outputs.token }}
 
 - name: Update .terraform.lock.hcl
   id: lock
@@ -278,7 +282,7 @@ If you pass multiple directories and some are updated while others fail, `tfpal 
     gh api "repos/<owner>/<repo>/contents/tf-provider-allowlist-lock.yaml" \
       -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
   env:
-    GH_TOKEN: ${{ github.token }}
+    GH_TOKEN: ${{ steps.token.outputs.token }}
 
 - run: tfpal lock --check "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
   working-directory: ${{ env.WORKING_DIR }}
