@@ -2,7 +2,7 @@
 description: "How tfpal restricts Terraform and OpenTofu providers to a central allow list: the flow from tf-provider-allowlist.yaml through `tfpal generate` and `tfpal lock` to `terraform init -lockfile=readonly`. Read first to understand which repository runs which command."
 ---
 
-# How tfpal works
+# How it works
 
 ```mermaid
 flowchart LR

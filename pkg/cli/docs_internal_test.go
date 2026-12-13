@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/suzuki-shunsuke/cobra-util/cobrautil"
 	"github.com/suzuki-shunsuke/go-error-with-exit-code/ecerror"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
+	"github.com/suzuki-shunsuke/slog-util/slogutil"
 )
 
 const hintText = "tfpal docs list"
@@ -117,6 +119,24 @@ func TestHintDocs(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		}
 	})
 
+	t.Run("generate and migrate log the hint on errors", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		for _, args := range [][]string{
+			{"generate", "--allowlist-file", filepath.Join(dir, "not-found.yaml"), "--lock-file", filepath.Join(dir, "lock.yaml")},
+			// --platform is required to create the allowlist file
+			{"migrate", "--allowlist-file", filepath.Join(dir, "not-found.yaml"), "--lock-file", filepath.Join(dir, "lock.yaml"), dir},
+		} {
+			_, stderr, err := runCommand(t, &testEnv{}, args...)
+			if exitCode(err) != 1 {
+				t.Fatalf("%v: unexpected error: %v", args, err)
+			}
+			if strings.Count(stderr, hintText) != 1 {
+				t.Fatalf("%v: unexpected stderr: %q", args, stderr)
+			}
+		}
+	})
+
 	t.Run("doesn't change the JSON output", func(t *testing.T) {
 		t.Parallel()
 		stdout, stderr, err := runCommand(t, &testEnv{}, "lock", "--output", "json")
@@ -167,8 +187,35 @@ func TestHintDocs(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	})
 }
 
-func TestWithHelp(t *testing.T) {
+func TestWithHelp(t *testing.T) { //nolint:funlen,cyclop
 	t.Parallel()
+	t.Run("Run adds the help to an error", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		stderr, err := os.Create(filepath.Join(dir, "stderr"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stderr.Close() })
+		env := &cobrautil.Env{
+			Program: "tfpal",
+			Version: "test",
+			Stdin:   stderr,
+			Stdout:  stderr,
+			Stderr:  stderr,
+			Getenv:  func(string) string { return "" },
+			Args:    []string{"tfpal", "--foo"},
+		}
+		logger := slogutil.New(&slogutil.InputNew{Name: "tfpal", Version: "test", Out: stderr})
+		err = Run(t.Context(), logger, env)
+		if exitCode(err) != 1 {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if log := logError(err); !strings.Contains(log, "unknown flag: --foo") || !strings.Contains(log, hintText) {
+			t.Fatalf("no help: %s", log)
+		}
+	})
+
 	t.Run("nil", func(t *testing.T) {
 		t.Parallel()
 		if err := withHelp(nil); err != nil {
