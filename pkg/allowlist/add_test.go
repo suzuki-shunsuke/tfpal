@@ -10,13 +10,7 @@ import (
 
 func TestAddToAllowlist(t *testing.T) { //nolint:funlen
 	t.Parallel()
-	tests := []struct {
-		name      string
-		content   string
-		additions []*allowlist.Addition
-		want      string
-		wantErr   string
-	}{
+	tests := []*addToAllowlistTest{
 		{
 			name: "keeps comments, blank lines, and indents",
 			content: `# The allow list
@@ -222,6 +216,112 @@ providers:
 			want: "platforms: [linux_amd64]\nproviders:\n  - provider: registry.terraform.io/hashicorp/null\n    versions:\n      - \"3.2.3\"\n      - \"3.2.4\"",
 		},
 	}
+	runAddToAllowlistTests(t, tests)
+}
+
+func TestAddToAllowlist_lineEnding(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	tests := []*addToAllowlistTest{
+		{
+			name: "CRLF",
+			content: crlf(`platforms:
+  - linux_amd64
+providers:
+  - provider: registry.terraform.io/hashicorp/aws
+    versions:
+      - "5.0.0"
+`),
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/aws", Versions: []string{"6.0.0"}},
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.0"}},
+			},
+			want: crlf(`platforms:
+  - linux_amd64
+providers:
+  - provider: registry.terraform.io/hashicorp/aws
+    versions:
+      - "5.0.0"
+      - "6.0.0"
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.0"
+`),
+		},
+		{
+			name: "CRLF empty providers",
+			content: crlf(`platforms:
+  - linux_amd64
+providers: [] # nothing yet
+`),
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			want: crlf(`platforms:
+  - linux_amd64
+providers: # nothing yet
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.3"
+`),
+		},
+		{
+			name: "CRLF empty versions",
+			content: crlf(`platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: [] # c
+`),
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			want: crlf(`platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: # c
+      - "3.2.3"
+`),
+		},
+		{
+			name:    "mixed line endings follow the first line break",
+			content: "platforms: [linux_amd64]\nproviders:\r\n  - provider: registry.terraform.io/hashicorp/null\r\n    versions: []\r\n  - provider: registry.terraform.io/hashicorp/aws\r\n    versions:\r\n      - \"5.0.0\"\r\n",
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+				{Provider: "registry.terraform.io/hashicorp/aws", Versions: []string{"6.0.0"}},
+			},
+			want: "platforms: [linux_amd64]\nproviders:\r\n  - provider: registry.terraform.io/hashicorp/null\r\n    versions:\r\n      - \"3.2.3\"\n  - provider: registry.terraform.io/hashicorp/aws\r\n    versions:\r\n      - \"5.0.0\"\r\n      - \"6.0.0\"\n",
+		},
+		{
+			name:    "CRLF without trailing newline",
+			content: "platforms: [linux_amd64]\r\nproviders:\r\n  - provider: registry.terraform.io/hashicorp/null\r\n    versions:\r\n      - \"3.2.3\"",
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.4"}},
+				{Provider: "registry.terraform.io/integrations/github", Versions: []string{"6.13.0"}},
+			},
+			want: "platforms: [linux_amd64]\r\nproviders:\r\n  - provider: registry.terraform.io/hashicorp/null\r\n    versions:\r\n      - \"3.2.3\"\r\n      - \"3.2.4\"\r\n  - provider: registry.terraform.io/integrations/github\r\n    versions:\r\n      - \"6.13.0\"",
+		},
+		{
+			name:    "CRLF empty providers without trailing newline",
+			content: "platforms: [linux_amd64]\r\nproviders: []",
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			want: "platforms: [linux_amd64]\r\nproviders:\r\n  - provider: registry.terraform.io/hashicorp/null\r\n    versions:\r\n      - \"3.2.3\"",
+		},
+	}
+	runAddToAllowlistTests(t, tests)
+}
+
+type addToAllowlistTest struct {
+	name      string
+	content   string
+	additions []*allowlist.Addition
+	want      string
+	wantErr   string
+}
+
+func runAddToAllowlistTests(t *testing.T, tests []*addToAllowlistTest) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

@@ -1,6 +1,7 @@
 package allowlist
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -79,7 +80,10 @@ type emptyFlow struct {
 }
 
 type editor struct {
-	lines      []string
+	lines []string
+	// crlf is true if the line ending of the content is CRLF.
+	// Inserted lines end with the line ending of the content.
+	crlf       bool
 	insertions []*insertion
 	emptyFlows []*emptyFlow
 }
@@ -88,6 +92,7 @@ type editor struct {
 // Versions are appended to the versions of the provider, and new providers are appended to providers.
 // Empty flow sequences (`[]`) are replaced with block sequences.
 // Adding to a non-empty flow sequence is an error.
+// Inserted lines end with the line ending of the content, which is decided by the first line break.
 // The content must be a valid tf-provider-allowlist.yaml. The result is validated.
 func AddToAllowlist(content []byte, name string, additions []*Addition) (string, error) {
 	file, err := ParseAllowlistFile(content, name)
@@ -102,7 +107,7 @@ func AddToAllowlist(content []byte, name string, additions []*Addition) (string,
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
-	e := &editor{lines: strings.Split(string(content), "\n")}
+	e := &editor{lines: strings.Split(string(content), "\n"), crlf: isCRLF(content)}
 	if err := e.add(file, providersKey, providers, additions); err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
@@ -317,19 +322,22 @@ func (e *editor) addProviders(key, seq *yaml.Node, additions []*Addition) error 
 	return nil
 }
 
+// isCRLF returns true if the first line break of the content is CRLF.
+// Content without line breaks is treated as LF.
+func isCRLF(content []byte) bool {
+	i := bytes.IndexByte(content, '\n')
+	return i > 0 && content[i-1] == '\r'
+}
+
 // apply applies the edits and returns the new content.
 func (e *editor) apply() string {
 	lines := slices.Clone(e.lines)
 	for _, f := range e.emptyFlows {
-		runes := []rune(lines[f.line])
-		rest := emptyFlowPattern.ReplaceAllString(string(runes[f.column:]), "")
-		head := strings.TrimRight(string(runes[:f.column]), " ")
-		if rest = strings.TrimSpace(rest); rest != "" {
-			// a comment after []
-			head += " " + rest
-		}
-		lines[f.line] = head
+		lines[f.line] = replaceEmptyFlowLine(lines[f.line], f.column)
 	}
+	last := len(lines) - 1
+	// The last line has no line ending if the content doesn't end with a line break.
+	insertedAfterLast := false
 	// Apply from the bottom so that the indices of the lines above don't change.
 	// Insertions after the same line keep their order.
 	insertions := slices.Clone(e.insertions)
@@ -340,7 +348,45 @@ func (e *editor) apply() string {
 		return b.order - a.order
 	})
 	for _, ins := range insertions {
-		lines = slices.Insert(lines, ins.after+1, ins.lines...)
+		inserted := ins.lines
+		if e.crlf {
+			inserted = appendCR(ins.lines)
+		}
+		if ins.after == last {
+			insertedAfterLast = true
+		}
+		lines = slices.Insert(lines, ins.after+1, inserted...)
+	}
+	if e.crlf && insertedAfterLast {
+		// Lines are inserted after the last line, which has no line ending.
+		// Put CRLF between the last line and the inserted lines, and keep the content without a line break at the end.
+		lines[last] += "\r"
+		lines[len(lines)-1] = strings.TrimSuffix(lines[len(lines)-1], "\r")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// replaceEmptyFlowLine removes an empty flow sequence `[]` at the column from a line, keeping the comment after it and the line ending.
+func replaceEmptyFlowLine(line string, column int) string {
+	line, cr := strings.CutSuffix(line, "\r")
+	runes := []rune(line)
+	rest := emptyFlowPattern.ReplaceAllString(string(runes[column:]), "")
+	head := strings.TrimRight(string(runes[:column]), " ")
+	if rest = strings.TrimSpace(rest); rest != "" {
+		// a comment after []
+		head += " " + rest
+	}
+	if cr {
+		head += "\r"
+	}
+	return head
+}
+
+// appendCR returns the lines with CR at the end, so that they end with CRLF when joined with LF.
+func appendCR(lines []string) []string {
+	ret := make([]string, len(lines))
+	for i, l := range lines {
+		ret[i] = l + "\r"
+	}
+	return ret
 }
