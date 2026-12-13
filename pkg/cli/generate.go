@@ -56,7 +56,7 @@ Exit codes:
 			} else {
 				printErrors(env.Stderr, "", result.Errors)
 			}
-			return exitError(len(result.Errors) > 0, result.Updated)
+			return exitError(logger, gf, len(result.Errors) > 0, result.Updated)
 		},
 	}
 	fs := cmd.Flags()

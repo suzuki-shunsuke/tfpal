@@ -29,7 +29,7 @@ const (
 
 // Run creates and executes the tfpal command.
 func Run(ctx context.Context, logger *slogutil.Logger, env *cobrautil.Env) error {
-	return newCommand(logger, env, nil).ExecuteContext(ctx) //nolint:wrapcheck,contextcheck
+	return withHelp(newCommand(logger, env, nil).ExecuteContext(ctx)) //nolint:contextcheck
 }
 
 type globalFlags struct {
@@ -48,9 +48,12 @@ func newCommand(logger *slogutil.Logger, env *cobrautil.Env, executor command.Ex
   tfpal generate: generate tf-provider-allowlist-lock.yaml from tf-provider-allowlist.yaml
   tfpal lock: generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml
   tfpal migrate: add the provider versions in existing .terraform.lock.hcl to tf-provider-allowlist.yaml and report lock files which the allow list would reject
+  tfpal docs: list and output the documentation embedded in tfpal
 
 Run 'terraform init -lockfile=readonly' after 'tfpal lock'.
-See https://github.com/suzuki-shunsuke/tfpal for details.`,
+See https://github.com/suzuki-shunsuke/tfpal for details.
+
+` + docsCommand().Hint(),
 	}
 	cmd.PersistentFlags().StringVar(&gf.logLevel, "log-level", "", "log level (debug, info, warn, error)")
 	cobrautil.Envs(cmd.PersistentFlags(), "log-level", "TFPAL_LOG_LEVEL")
@@ -61,9 +64,16 @@ See https://github.com/suzuki-shunsuke/tfpal for details.`,
 		newGenerateCommand(logger, env, gf, executor),
 		newLockCommand(logger, env, gf, executor),
 		newMigrateCommand(logger, env, gf, executor),
+		newDocsCommand(),
 	)
 	jsonschema.With(cmd, schema.Schema)
-	return cobrautil.Command(env, cmd, &cobrautil.Options{})
+	return cobrautil.Command(env, cmd, &cobrautil.Options{
+		// Checking the version is often the only tfpal command a coding agent runs
+		// before it starts answering.
+		AfterVersion: func() {
+			hintDocs(logger, gf)
+		},
+	})
 }
 
 // commonFlags is the flags of generate, lock, and migrate.
@@ -133,8 +143,11 @@ func printErrors(w io.Writer, title string, errs []string) {
 
 // exitError returns the error representing the exit code.
 // The messages are already output, so the error has no message.
-func exitError(hasError, updated bool) error {
+// On errors it logs the hint about the documentation, since Main logs nothing for
+// an error without a message and withHelp leaves it alone.
+func exitError(logger *slogutil.Logger, gf *globalFlags, hasError, updated bool) error {
 	if hasError {
+		hintDocs(logger, gf)
 		return cobrautil.ErrSilent
 	}
 	if updated {

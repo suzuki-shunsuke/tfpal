@@ -1,0 +1,39 @@
+---
+description: "`tfpal lock` and `tfpal lock --check`: generating and checking .terraform.lock.hcl of root modules, how providers are listed by `terraform init` and `terraform providers`, backend credentials, `TF_CLI_ARGS_init`, and what `--check` does and doesn't check. Use when lock fails or rewrites a lock file."
+---
+
+# tfpal lock
+
+`tfpal lock` generates `.terraform.lock.hcl` of root modules from `tf-provider-allowlist-lock.yaml`.
+
+```sh
+# Pass the file fetched from a trusted location, e.g. the default branch of the central repository (see Security)
+tfpal lock "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml" aws/foo aws/bar
+```
+
+The first argument is the path to `tf-provider-allowlist-lock.yaml` (`-` reads stdin). The other arguments are the directories (default: the current directory). tfpal processes them in order and continues after a failure.
+
+By default, tfpal lists the providers required by the configuration (including child modules and test files) and the state, selects the allowed versions which satisfy the version constraints, and writes `.terraform.lock.hcl` if it differs.
+If the version in the existing `.terraform.lock.hcl` is a candidate, it is kept. Otherwise the latest candidate is selected.
+
+To list the providers, tfpal runs `terraform init` with an empty plugin directory and `terraform providers` in the directory.
+`terraform init` downloads modules and initializes the backend, so the credentials of the backend are required.
+It doesn't install providers; the failure to install them is expected.
+Other failures of `terraform init`, such as the failure to download modules or to initialize the backend, make `terraform providers` fail, and tfpal reports the outputs of both.
+With some versions of Terraform such as v1.15.6, which install providers before initializing the backend, tfpal also runs `terraform init -lockfile=readonly` with the allowed providers.
+
+Whatever the result is, including SIGINT and SIGTERM, tfpal restores `.terraform.lock.hcl` (or leaves the new content) and removes `.terraform/plugin_path` and the temporary plugin directory. The other contents of `.terraform`, such as modules, remain.
+
+To pass arguments to the `init` commands run by tfpal, use the environment variable `TF_CLI_ARGS_init` of Terraform, e.g. `-backend-config`. Don't pass `-upgrade` and `-lockfile`.
+`TF_CLI_ARGS_init=-backend=false` works only for configurations without a backend block, such as reusable modules: with a backend block, `terraform providers` fails.
+
+## --check
+
+`tfpal lock --check` checks `.terraform.lock.hcl` only with `tf-provider-allowlist-lock.yaml`, without running terraform. It doesn't need the credentials of the backend and finishes instantly. Use it in apply and drift detection.
+
+It passes if each provider version in `.terraform.lock.hcl` is allowed, each hash is in the allowed hashes of the version, and each provider has at least one `h1:` hash. It doesn't require the exact content (so adding `platforms` doesn't stop apply). It fails if `.terraform.lock.hcl` doesn't exist.
+
+`--check` doesn't check whether the versions satisfy the version constraints and whether `.terraform.lock.hcl` has all required providers. `terraform init -lockfile=readonly` after it detects them.
+So always run `terraform init -lockfile=readonly` after `tfpal lock --check`. Without `-lockfile=readonly`, `terraform init` installs providers which aren't in the lock file from the registry, which bypasses the allow list.
+
+The default is the update mode, not `--check`, so that forgetting the flag doesn't miss what the update mode detects. If you forget `--check` in apply, `tfpal lock` rewrites `.terraform.lock.hcl` and exits with 3 unless it is exactly up to date, which stops the job.

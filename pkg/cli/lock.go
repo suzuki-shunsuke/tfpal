@@ -61,7 +61,7 @@ Exit codes:
 			} else {
 				result.print(env.Stderr)
 			}
-			return exitError(hasError, updated)
+			return exitError(logger, gf, hasError, updated)
 		},
 	}
 	fs := cmd.Flags()
