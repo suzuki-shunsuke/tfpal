@@ -86,6 +86,26 @@ type editor struct {
 	crlf       bool
 	insertions []*insertion
 	emptyFlows []*emptyFlow
+	// versionsItem is how items of versions are written in new block sequences.
+	versionsItem *itemStyle
+}
+
+// itemStyle is how an item of versions is written.
+type itemStyle struct {
+	// depth is the number of columns from the key `versions` to `-`.
+	depth int
+	// dash is the text from `-` to the value, e.g. "- ".
+	dash string
+}
+
+// defaultVersionsItem returns the style used if no existing provider can be followed.
+func defaultVersionsItem() *itemStyle {
+	return &itemStyle{depth: 2, dash: "- "} //nolint:mnd
+}
+
+// prefix returns the text before the value of an item of versions whose key is at the 0-based column.
+func (s *itemStyle) prefix(keyColumn int) string {
+	return strings.Repeat(" ", keyColumn+s.depth) + s.dash
 }
 
 // AddToAllowlist adds providers and versions to the content of tf-provider-allowlist.yaml without changing the existing lines.
@@ -119,6 +139,7 @@ func AddToAllowlist(content []byte, name string, additions []*Addition) (string,
 }
 
 func (e *editor) add(file *File, providersKey, providers *yaml.Node, additions []*Addition) error {
+	e.versionsItem = e.versionsItemStyle(providers)
 	var newProviders []*Addition
 	for _, a := range sortAdditions(additions) {
 		versions := missingVersions(file, a)
@@ -333,6 +354,45 @@ func (e *editor) itemPrefix(item *yaml.Node) (string, error) {
 	return prefix, nil
 }
 
+// versionsItemStyle returns how the first item of versions is written in the last provider
+// whose versions is a non-empty block sequence.
+// Providers whose first item of versions is written in an unexpected way are skipped.
+// If no provider can be followed, it returns defaultVersionsItem().
+func (e *editor) versionsItemStyle(providers *yaml.Node) *itemStyle {
+	for _, item := range slices.Backward(providers.Content) {
+		if item.Kind != yaml.MappingNode || item.Style&yaml.FlowStyle != 0 {
+			continue
+		}
+		key, seq := mappingValue(item, "versions")
+		if seq == nil || seq.Kind != yaml.SequenceNode || seq.Style&yaml.FlowStyle != 0 || len(seq.Content) == 0 {
+			continue
+		}
+		if style := e.itemStyleOf(key, seq.Content[0]); style != nil {
+			return style
+		}
+	}
+	return defaultVersionsItem()
+}
+
+// itemStyleOf returns how an item of a block sequence is written relative to the key of the sequence,
+// or nil if the item isn't written as spaces, `-`, spaces, and the value on one line.
+func (e *editor) itemStyleOf(key, item *yaml.Node) *itemStyle {
+	if item.Line < 1 || item.Line > len(e.lines) {
+		return nil
+	}
+	prefix, err := e.itemPrefix(item)
+	if err != nil {
+		return nil
+	}
+	indent := indentOf(prefix)
+	dash := prefix[indent:]
+	depth := indent - (key.Column - 1)
+	if depth < 0 || !strings.HasPrefix(dash, "-") || len(dash) < 2 || strings.Trim(dash[1:], " ") != "" {
+		return nil
+	}
+	return &itemStyle{depth: depth, dash: dash}
+}
+
 func (e *editor) insert(after int, lines []string) {
 	e.insertions = append(e.insertions, &insertion{after: after, lines: lines, order: len(e.insertions)})
 }
@@ -357,10 +417,10 @@ func (e *editor) addVersions(item *yaml.Node, versions []string) error {
 		if len(seq.Content) > 0 {
 			return errors.New("versions is written in the flow style ([...]). Rewrite it in the block style")
 		}
-		indent := strings.Repeat(" ", key.Column-1+2) //nolint:mnd
+		prefix := e.versionsItem.prefix(key.Column - 1)
 		lines := make([]string, len(versions))
 		for i, v := range versions {
-			lines[i] = indent + "- " + quote(v)
+			lines[i] = prefix + quote(v)
 		}
 		return e.replaceEmptyFlow(seq, lines)
 	}
@@ -377,12 +437,14 @@ func (e *editor) addVersions(item *yaml.Node, versions []string) error {
 	return nil
 }
 
-func providerLines(prefix string, a *Addition) []string {
-	indent := strings.Repeat(" ", utf8.RuneCountInString(prefix))
+func providerLines(prefix string, versionsItem *itemStyle, a *Addition) []string {
+	keyColumn := utf8.RuneCountInString(prefix)
+	indent := strings.Repeat(" ", keyColumn)
+	itemPrefix := versionsItem.prefix(keyColumn)
 	lines := make([]string, 0, 2+len(a.Versions)) //nolint:mnd
 	lines = append(lines, prefix+"provider: "+a.Provider, indent+"versions:")
 	for _, v := range a.Versions {
-		lines = append(lines, indent+"  - "+quote(v))
+		lines = append(lines, itemPrefix+quote(v))
 	}
 	return lines
 }
@@ -395,7 +457,7 @@ func (e *editor) addProviders(key, seq *yaml.Node, additions []*Addition) error 
 		prefix := strings.Repeat(" ", key.Column-1+2) + "- " //nolint:mnd
 		var lines []string
 		for _, a := range additions {
-			lines = append(lines, providerLines(prefix, a)...)
+			lines = append(lines, providerLines(prefix, e.versionsItem, a)...)
 		}
 		return e.replaceEmptyFlow(seq, lines)
 	}
@@ -410,7 +472,7 @@ func (e *editor) addProviders(key, seq *yaml.Node, additions []*Addition) error 
 	}
 	var lines []string
 	for _, a := range additions {
-		lines = append(lines, providerLines(prefix, a)...)
+		lines = append(lines, providerLines(prefix, e.versionsItem, a)...)
 	}
 	e.insert(e.endOfItem(last, indentOf(prefix)), lines)
 	return nil
