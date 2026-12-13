@@ -396,6 +396,16 @@ func TestAddToAllowlist_flowOverLines(t *testing.T) { //nolint:funlen
     ]
     provider: registry.terraform.io/hashicorp/null
 `, ""),
+		newTest("a flow sequence on one line", `  - provider: registry.terraform.io/hashicorp/null
+    versions: ["3.2.3"] # c
+    # d
+`, ""),
+		newTest("the closing bracket on the line of the last item", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+      "3.2.4"]
+`, `# e
+`),
 		newTest("the example of the design", `  - provider: registry.terraform.io/hashicorp/null
     versions: [
       "3.2.3", # "]" in a comment
