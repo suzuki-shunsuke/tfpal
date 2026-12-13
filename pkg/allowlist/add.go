@@ -204,9 +204,10 @@ func indentOf(line string) int {
 // endOfItem returns the 0-based index of the last line of the last item of a block sequence,
 // including the following comment lines indented at least as deep as the item.
 func (e *editor) endOfItem(item *yaml.Node, itemIndent int) int {
-	end := lastLine(item) - 1
-	// Nodes have only the start positions, so the lines indented deeper than the item,
-	// such as the closing bracket of a flow sequence written over lines, belong to the item.
+	// A flow collection written over lines ends at its closing bracket,
+	// which may be preceded by blank lines and comment lines and indented at any depth.
+	end := max(lastLine(item)-1, e.flowEndLine(item))
+	// Nodes have only the start positions, so the lines indented deeper than the item belong to the item.
 	for end+1 < len(e.lines) {
 		next := e.lines[end+1]
 		if strings.TrimSpace(next) == "" || indentOf(next) <= itemIndent {
@@ -223,6 +224,99 @@ func (e *editor) endOfItem(item *yaml.Node, itemIndent int) int {
 		end++
 	}
 	return end
+}
+
+// flowEndLine returns the largest 0-based index of the lines of the closing brackets
+// of the flow collections in the node and its descendants, or -1 if there are none.
+func (e *editor) flowEndLine(n *yaml.Node) int {
+	if (n.Kind == yaml.SequenceNode || n.Kind == yaml.MappingNode) && n.Style&yaml.FlowStyle != 0 {
+		// The descendants are inside the brackets.
+		return e.closingBracketLine(n.Line-1, n.Column-1)
+	}
+	end := -1
+	for _, c := range n.Content {
+		end = max(end, e.flowEndLine(c))
+	}
+	return end
+}
+
+// flowScanner finds the closing bracket of a flow collection.
+type flowScanner struct {
+	depth int
+	// quote is the quote character of the quoted scalar being scanned, or 0.
+	quote rune
+	// escaped is true if the previous character is a backslash in a double-quoted scalar.
+	escaped bool
+}
+
+// scan scans a line from the column and returns true if the closing bracket is found.
+// Comments are skipped, so a bracket in a comment isn't counted.
+func (s *flowScanner) scan(runes []rune, column int) bool {
+	for i := column; i < len(runes); i++ {
+		if s.quote != 0 {
+			s.scanQuoted(runes[i])
+			continue
+		}
+		if isCommentStart(runes, i) {
+			return false
+		}
+		if s.scanPlain(runes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCommentStart returns true if a comment starts at the index of the line outside quoted scalars.
+func isCommentStart(runes []rune, i int) bool {
+	return runes[i] == '#' && (i == 0 || runes[i-1] == ' ' || runes[i-1] == '\t')
+}
+
+// scanPlain scans a character outside quoted scalars and comments,
+// and returns true if it is the closing bracket.
+func (s *flowScanner) scanPlain(c rune) bool {
+	switch c {
+	case '"', '\'':
+		s.quote = c
+	case '[', '{':
+		s.depth++
+	case ']', '}':
+		s.depth--
+		return s.depth == 0
+	}
+	return false
+}
+
+// scanQuoted scans a character in a quoted scalar.
+// Two single quotes in a single-quoted scalar are an escaped quote,
+// which is handled as the end and the start of quoted scalars.
+func (s *flowScanner) scanQuoted(c rune) {
+	switch {
+	case s.escaped:
+		s.escaped = false
+	case s.quote == '"' && c == '\\':
+		s.escaped = true
+	case c == s.quote:
+		s.quote = 0
+	}
+}
+
+// closingBracketLine returns the 0-based index of the line of the bracket closing
+// the flow collection which starts at the 0-based line and column.
+// The column may point to a tag or an anchor before the opening bracket.
+// If the closing bracket isn't found, it returns the line.
+func (e *editor) closingBracketLine(line, column int) int {
+	s := &flowScanner{}
+	for i := line; i < len(e.lines); i++ {
+		start := 0
+		if i == line {
+			start = column
+		}
+		if s.scan([]rune(e.lines[i]), start) {
+			return i
+		}
+	}
+	return line
 }
 
 // itemPrefix returns the text before the value of an item of a block sequence, e.g. "      - ".

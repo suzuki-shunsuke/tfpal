@@ -320,6 +320,105 @@ type addToAllowlistTest struct {
 	wantErr   string
 }
 
+// TestAddToAllowlist_flowOverLines tests adding a provider after a provider whose versions is a flow sequence written over lines.
+func TestAddToAllowlist_flowOverLines(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	const head = "platforms: [linux_amd64]\nproviders:\n"
+	random := []*allowlist.Addition{
+		{Provider: "registry.terraform.io/hashicorp/random", Versions: []string{"3.6.0"}},
+	}
+	const randomLines = `  - provider: registry.terraform.io/hashicorp/random
+    versions:
+      - "3.6.0"
+`
+	// newTest returns a test adding random between before and after.
+	newTest := func(name, before, after string) *addToAllowlistTest {
+		return &addToAllowlistTest{
+			name:      name,
+			content:   head + before + after,
+			additions: random,
+			want:      head + before + randomLines + after,
+		}
+	}
+	tests := []*addToAllowlistTest{
+		newTest("a blank line before the closing bracket", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+
+    ]
+`, ""),
+		newTest("a blank line and a shallow comment between the items", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+
+  # a shallow comment
+# a comment at the start of the line
+      "3.2.4"
+    ]
+`, ""),
+		newTest("the closing bracket indented as deep as the provider", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+  ]
+`, ""),
+		newTest("the closing bracket at the start of the line", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+]
+`, ""),
+		newTest("brackets and quotes in comments", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [ # ]
+      "3.2.3", # don't remove "]"
+      '3.2.4',	# ] after a tab
+
+    ]
+`, ""),
+		newTest("comments after the closing bracket", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+
+  ] # end
+    # belongs to null
+  # also belongs to null
+`, `# doesn't belong to null
+`),
+		newTest("a blank line between the closing bracket and a comment", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+
+    ]
+`, `
+    # doesn't belong to null
+`),
+		newTest("versions before provider", `  - versions: [
+      "3.2.3",
+
+    ]
+    provider: registry.terraform.io/hashicorp/null
+`, ""),
+		newTest("a flow sequence on one line", `  - provider: registry.terraform.io/hashicorp/null
+    versions: ["3.2.3"] # c
+    # d
+`, ""),
+		newTest("the closing bracket on the line of the last item", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+      "3.2.4"]
+`, `# e
+`),
+		newTest("the example of the design", `  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3", # "]" in a comment
+
+  # a shallow comment
+      "3.2.4",
+  ] # end
+    # belongs to null
+`, ""),
+	}
+	runAddToAllowlistTests(t, tests)
+}
+
 func runAddToAllowlistTests(t *testing.T, tests []*addToAllowlistTest) {
 	t.Helper()
 	for _, tt := range tests {
