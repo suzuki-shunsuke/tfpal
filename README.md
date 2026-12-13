@@ -14,24 +14,7 @@ So a pull request can't use a provider or a version which the central repository
 
 ## Install
 
-Homebrew:
-
-```sh
-brew install --cask suzuki-shunsuke/tfpal/tfpal
-```
-
-Scoop:
-
-```sh
-scoop bucket add suzuki-shunsuke https://github.com/suzuki-shunsuke/scoop-bucket
-scoop install tfpal
-```
-
-Or download a binary from [GitHub Releases](https://github.com/suzuki-shunsuke/tfpal/releases), or build it:
-
-```sh
-go install github.com/suzuki-shunsuke/tfpal/cmd/tfpal@latest
-```
+See [Install](docs/install.md) for how to install tfpal and how to verify the downloaded release assets.
 
 ## Installing the Agent Skill
 
@@ -52,6 +35,7 @@ tfpal docs list # The name and the description of every document, as JSON
 tfpal docs show lock # One document
 ```
 
+- [Install](docs/install.md) - installing tfpal and verifying the downloaded release assets.
 - [How it works](docs/how_it_works.md) - the flow from the allow list in the central repository to `terraform init -lockfile=readonly`.
 - [Files](docs/files.md) - the format of `tf-provider-allowlist.yaml` and `tf-provider-allowlist-lock.yaml`.
 - [Usage](docs/usage.md) - the commands, the common flags and environment variables, and the exit codes.
