@@ -63,7 +63,7 @@ Exit codes:
 			} else {
 				printMigrateResult(env.Stderr, result)
 			}
-			return exitError(result.HasError(), result.Updated)
+			return exitError(logger, gf, result.HasError(), result.Updated)
 		},
 	}
 	fs := cmd.Flags()
