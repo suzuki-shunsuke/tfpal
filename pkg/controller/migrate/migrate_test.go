@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,6 +54,23 @@ func readFile(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// makeUnreadable makes the directory unreadable and restores the permission at the end of the test.
+// The test is skipped if the directory can't be made unreadable.
+func makeUnreadable(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the directory can't be made unreadable")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 type env struct {
@@ -201,6 +219,119 @@ providers:
 		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "no .terraform.lock.hcl is found") {
 			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("an unreadable directory is an error and the search continues", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":         lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"secret/b":  lockHCL(block(github, "6.13.0", "h1:6.13.0-linux_amd64", "zh:a", "zh:b")),
+			"secret2/c": lockHCL(block(github, "6.13.0", "h1:6.13.0-linux_amd64", "zh:a", "zh:b")),
+		})
+		secret := filepath.Join(e.root, "repo", "secret")
+		secret2 := filepath.Join(e.root, "repo", "secret2")
+		makeUnreadable(t, secret)
+		makeUnreadable(t, secret2)
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 2 || !result.HasError() || !result.Updated {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		for i, dir := range []string{secret, secret2} {
+			prefix := "search .terraform.lock.hcl in " + e.param.Dirs[0] + ": "
+			if !strings.HasPrefix(result.Errors[i], prefix) || !strings.Contains(result.Errors[i], dir) {
+				t.Fatalf("unexpected error: %s", result.Errors[i])
+			}
+		}
+		if len(result.Directories) != 1 || result.Directories[0].Dir != filepath.Join(e.root, "repo", "a") {
+			t.Fatalf("unexpected directories: %+v", result.Directories)
+		}
+		if diff := cmp.Diff(`platforms:
+  - linux_amd64
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.3"
+`, readFile(t, e.param.AllowlistFile)); diff != "" {
+			t.Fatal(diff)
+		}
+	})
+
+	t.Run("a directory which doesn't exist is an error and the other directories are searched", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{"a": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b"))})
+		notFound := filepath.Join(e.root, "not-found")
+		e.param.Dirs = []string{notFound, e.param.Dirs[0]}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], "search .terraform.lock.hcl in "+notFound+": ") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		if len(result.Directories) != 1 || !result.Updated {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("the same error of the same directory is reported once", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":        lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"secret/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+		})
+		makeUnreadable(t, filepath.Join(e.root, "repo", "secret"))
+		e.param.Dirs = []string{e.param.Dirs[0], e.param.Dirs[0]}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 1 || len(result.Directories) != 1 {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("overlapping directories report the error of each directory", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":     lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"x/y/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+		})
+		x := filepath.Join(e.root, "repo", "x")
+		makeUnreadable(t, filepath.Join(x, "y"))
+		e.param.Dirs = []string{e.param.Dirs[0], x}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 2 ||
+			!strings.HasPrefix(result.Errors[0], "search .terraform.lock.hcl in "+e.param.Dirs[0]+": ") ||
+			!strings.HasPrefix(result.Errors[1], "search .terraform.lock.hcl in "+x+": ") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("an unreadable directory argument", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":        lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"secret/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+		})
+		secret := filepath.Join(e.root, "repo", "secret")
+		makeUnreadable(t, secret)
+		e.param.Dirs = []string{secret, filepath.Join(e.root, "repo", "a")}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], "search .terraform.lock.hcl in "+secret+": ") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		if len(result.Directories) != 1 || !result.Updated {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("only unreadable directories", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{"secret/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64"))})
+		secret := filepath.Join(e.root, "repo", "secret")
+		makeUnreadable(t, secret)
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 2 || !strings.Contains(result.Errors[0], secret) ||
+			result.Errors[1] != "no .terraform.lock.hcl is found in "+e.param.Dirs[0] || result.Updated {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		if _, err := os.Stat(e.param.AllowlistFile); err == nil {
+			t.Fatal("the allowlist file must not be created")
 		}
 	})
 
