@@ -711,3 +711,172 @@ func TestRun_check(t *testing.T) {
 		})
 	}
 }
+
+// TestRun_brokenSymlink tests .terraform.lock.hcl which is a symbolic link but no file exists at the end of the link.
+// It must be an error, and nothing must be changed.
+func TestRun_brokenSymlink(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	tests := []*brokenSymlinkTest{
+		{
+			name: "the link target doesn't exist",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return symlink(t, filepath.Join(t.TempDir(), "shared.hcl"), dir)
+			},
+		},
+		{
+			name: "the parent directory of the link target doesn't exist",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return symlink(t, filepath.Join(t.TempDir(), "missing", "shared.hcl"), dir)
+			},
+		},
+		{
+			name: "the link target is a broken symbolic link",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				middle := filepath.Join(t.TempDir(), "middle.hcl")
+				if err := os.Symlink(filepath.Join(t.TempDir(), "shared.hcl"), middle); err != nil {
+					t.Fatal(err)
+				}
+				return symlink(t, middle, dir)
+			},
+		},
+		{
+			name: "the link target is relative",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return symlink(t, "../shared/.terraform.lock.hcl", dir)
+			},
+		},
+		{
+			name: "a backup of the lock file exists",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return symlink(t, filepath.Join(t.TempDir(), "shared.hcl"), dir)
+			},
+			backup: true,
+		},
+		{
+			name: "the symbolic links are a loop",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				loop := filepath.Join(t.TempDir(), "loop.hcl")
+				if err := os.Symlink(loop, loop); err != nil {
+					t.Fatal(err)
+				}
+				return symlink(t, loop, dir)
+			},
+			wantErr: "read ",
+		},
+		{
+			name: "the link target is a directory",
+			setup: func(t *testing.T, dir string) string {
+				t.Helper()
+				return symlink(t, t.TempDir(), dir)
+			},
+			wantErr: "read ",
+		},
+	}
+	for _, tt := range tests {
+		for _, check := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s check=%v", tt.name, check), func(t *testing.T) {
+				t.Parallel()
+				tt.run(t, check)
+			})
+		}
+	}
+}
+
+type brokenSymlinkTest struct {
+	name string
+	// setup creates the symbolic link .terraform.lock.hcl in dir, and returns the content of the link.
+	setup func(t *testing.T, dir string) string
+	// backup creates .terraform.lock.hcl.tfpal-backup.
+	backup bool
+	// wantErr is the prefix of the error. If it is empty, the error of the broken symbolic link is expected.
+	wantErr string
+}
+
+func (tt *brokenSymlinkTest) run(t *testing.T, check bool) {
+	t.Helper()
+	dir := t.TempDir()
+	target := tt.setup(t, dir)
+	backupFile := filepath.Join(dir, ".terraform.lock.hcl.tfpal-backup")
+	if tt.backup {
+		if err := os.WriteFile(backupFile, []byte("backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// terraform must not be run
+	exec := &fakeExecutor{t: t}
+	ctrl, tempDir := newController(t, exec)
+	param := newParam(dir)
+	param.Check = check
+	results := ctrl.Run(t.Context(), param)
+	lockFile := filepath.Join(dir, ".terraform.lock.hcl")
+	tt.assertErrors(t, results[0], lockFile, target)
+	if results[0].Updated {
+		t.Fatal("the lock file must not be updated")
+	}
+	if len(exec.calls) != 0 {
+		t.Fatalf("terraform must not be run: %d calls", len(exec.calls))
+	}
+	tt.assertUnchanged(t, dir, target)
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("the temporary plugin directory must not be created: %v", entries)
+	}
+}
+
+func (tt *brokenSymlinkTest) assertErrors(t *testing.T, result *lock.DirResult, lockFile, target string) {
+	t.Helper()
+	if tt.wantErr != "" {
+		if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], tt.wantErr) {
+			t.Fatalf("got %v, want an error starting with %q", result.Errors, tt.wantErr)
+		}
+		return
+	}
+	wantErrs := []string{lockFile + " is a symbolic link to " + target +
+		", but no file exists at the end of the link. Fix the symbolic link, or remove it and run tfpal lock again"}
+	if diff := cmp.Diff(wantErrs, result.Errors); diff != "" {
+		t.Fatalf("unexpected errors (-want +got):\n%s", diff)
+	}
+}
+
+// assertUnchanged asserts that nothing is created, changed, or removed.
+func (tt *brokenSymlinkTest) assertUnchanged(t *testing.T, dir, target string) {
+	t.Helper()
+	lockFile := filepath.Join(dir, ".terraform.lock.hcl")
+	backupFile := filepath.Join(dir, ".terraform.lock.hcl.tfpal-backup")
+	if got, err := os.Readlink(lockFile); err != nil || got != target {
+		t.Fatalf("the symbolic link must be kept: %q %v", got, err)
+	}
+	if tt.wantErr == "" {
+		if _, err := os.Stat(lockFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the link target must not be created: %v", err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".terraform")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".terraform must not be created: %v", err)
+	}
+	if tt.backup {
+		if b, err := os.ReadFile(backupFile); err != nil || string(b) != "backup" {
+			t.Fatalf("the backup must be kept: %q %v", b, err)
+		}
+	} else if _, err := os.Lstat(backupFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the backup must not be created: %v", err)
+	}
+}
+
+// symlink creates the symbolic link .terraform.lock.hcl to target in dir, and returns target.
+func symlink(t *testing.T, target, dir string) string {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(dir, ".terraform.lock.hcl")); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}

@@ -79,10 +79,30 @@ func (c *Controller) Run(ctx context.Context, param *Param) []*DirResult {
 	return results
 }
 
+// brokenSymlinkError is returned by readFile if the lock file is a symbolic link but no file exists at the end of the link.
+// It isn't treated as a missing lock file, because the link would be replaced with a regular file
+// and the check would pass.
+type brokenSymlinkError struct {
+	path string
+	// target is the content of the symbolic link. It is empty if it can't be read.
+	target string
+}
+
+func (e *brokenSymlinkError) Error() string {
+	link := "a symbolic link"
+	if e.target != "" {
+		link += " to " + e.target
+	}
+	return fmt.Sprintf("%s is %s, but no file exists at the end of the link. Fix the symbolic link, or remove it and run tfpal lock again", e.path, link)
+}
+
+// readFile reads the lock file.
+// It returns false if the lock file doesn't exist.
+// If the lock file is a broken symbolic link, it returns *brokenSymlinkError.
 func readFile(p string) (string, bool, error) {
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
+		return "", false, checkBrokenSymlink(p, err)
 	}
 	if err != nil {
 		return "", false, err //nolint:wrapcheck
@@ -90,12 +110,42 @@ func readFile(p string) (string, bool, error) {
 	return string(b), true, nil
 }
 
+// checkBrokenSymlink checks whether the path which can't be read because of fs.ErrNotExist is a broken symbolic link.
+// readErr is the error of reading the path.
+// It returns nil if the path doesn't exist.
+func checkBrokenSymlink(p string, readErr error) error {
+	fi, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err //nolint:wrapcheck
+	}
+	if fi.Mode()&fs.ModeSymlink == 0 {
+		// The path is replaced after it is read.
+		return readErr
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		target = ""
+	}
+	return &brokenSymlinkError{path: p, target: target}
+}
+
+// readErrorMessage returns the error message of readFile.
+func readErrorMessage(p string, err error) string {
+	if bErr, ok := errors.AsType[*brokenSymlinkError](err); ok {
+		return bErr.Error()
+	}
+	return fmt.Sprintf("read %s: %s", p, err)
+}
+
 // check checks .terraform.lock.hcl only with the central lock file.
 // It doesn't run terraform and doesn't touch .terraform.
 func (c *Controller) check(param *Param, result *DirResult) {
 	content, exists, err := readFile(result.LockFile)
 	if err != nil {
-		result.Errors = append(result.Errors, fmt.Sprintf("read %s: %s", result.LockFile, err))
+		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, err))
 		return
 	}
 	if !exists {
@@ -121,7 +171,7 @@ func (c *Controller) check(param *Param, result *DirResult) {
 func (c *Controller) update(ctx context.Context, param *Param, result *DirResult) {
 	current, exists, err := readFile(result.LockFile)
 	if err != nil {
-		result.Errors = append(result.Errors, fmt.Sprintf("read %s: %s", result.LockFile, err))
+		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, err))
 		return
 	}
 	var existing []*allowlist.LockedHCLProvider
