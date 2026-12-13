@@ -197,7 +197,7 @@ func (f *Fetcher) fetchMissing(ctx context.Context, provider, version string, pl
 
 // withLock runs `providers lock` in a temporary root module and calls fn with the directory and the hashes.
 func (f *Fetcher) withLock(ctx context.Context, provider, version, platform string, fn func(dir string, h1, zh []string) error) error {
-	dir, err := os.MkdirTemp(f.TempDir, "tfpal-generate-")
+	dir, err := os.MkdirTemp(f.TempDir, "tfpal-providers-lock-")
 	if err != nil {
 		return fmt.Errorf("create a temporary directory: %w", err)
 	}
