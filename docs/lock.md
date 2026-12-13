@@ -16,6 +16,10 @@ The first argument is the path to `tf-provider-allowlist-lock.yaml` (`-` reads s
 By default, tfpal lists the providers required by the configuration (including child modules and test files) and the state, selects the allowed versions which satisfy the version constraints, and writes `.terraform.lock.hcl` if it differs.
 If the version in the existing `.terraform.lock.hcl` is a candidate, it is kept. Otherwise the latest candidate is selected.
 
+Like `terraform init`, tfpal doesn't create `.terraform.lock.hcl` if no provider is required (builtin providers such as `terraform.io/builtin/terraform` of `terraform_remote_state` aren't counted). It exits with 0.
+If `.terraform.lock.hcl` exists, it is kept and rewritten to contain no provider, as `terraform init` does.
+You can remove such a `.terraform.lock.hcl` of a root module without providers: after that, both `tfpal lock` and `tfpal lock --check` pass.
+
 To list the providers, tfpal runs `terraform init` with an empty plugin directory and `terraform providers` in the directory.
 `terraform init` downloads modules and initializes the backend, so the credentials of the backend are required.
 It doesn't install providers; the failure to install them is expected.
@@ -31,7 +35,10 @@ To pass arguments to the `init` commands run by tfpal, use the environment varia
 
 `tfpal lock --check` checks `.terraform.lock.hcl` only with `tf-provider-allowlist-lock.yaml`, without running terraform. It doesn't need the credentials of the backend and finishes instantly. Use it in apply and drift detection.
 
-It passes if each provider version in `.terraform.lock.hcl` is allowed, each hash is in the allowed hashes of the version, and each provider has at least one `h1:` hash. It doesn't require the exact content (so adding `platforms` doesn't stop apply). It fails if `.terraform.lock.hcl` doesn't exist.
+It passes if each provider version in `.terraform.lock.hcl` is allowed, each hash is in the allowed hashes of the version, and each provider has at least one `h1:` hash. It doesn't require the exact content (so adding `platforms` doesn't stop apply).
+
+It passes if `.terraform.lock.hcl` doesn't exist, because a root module without providers has no `.terraform.lock.hcl` and `--check` can't tell whether providers are required without running terraform.
+If providers are required, the following `terraform init -lockfile=readonly` downloads them and fails with `Provider dependency changes detected`; the downloaded providers aren't run. Create `.terraform.lock.hcl` by `tfpal lock` without `--check` and commit it.
 
 `--check` doesn't check whether the versions satisfy the version constraints and whether `.terraform.lock.hcl` has all required providers. `terraform init -lockfile=readonly` after it detects them.
 So always run `terraform init -lockfile=readonly` after `tfpal lock --check`. Without `-lockfile=readonly`, `terraform init` installs providers which aren't in the lock file from the registry, which bypasses the allow list.

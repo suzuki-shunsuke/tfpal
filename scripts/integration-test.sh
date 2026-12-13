@@ -165,6 +165,38 @@ EOF
   cmp .terraform.lock.hcl "$WORK/lock.hcl" || fail "the lock file must be restored"
   assert_no_plugin_path
   echo "::endgroup::"
+
+  echo "::group::$tf: lock doesn't create a lock file without providers, like init"
+  mkdir -p "$dir/no-provider"
+  cd "$dir/no-provider"
+  # terraform_remote_state is in the builtin provider, which isn't locked.
+  cat > main.tf <<'EOF'
+data "terraform_remote_state" "x" {
+  backend = "local"
+  config = {
+    path = "other.tfstate"
+  }
+}
+EOF
+  expect_exit 0 "$TFPAL" lock "$central"
+  if [ -e .terraform.lock.hcl ]; then
+    fail "the lock file must not be created without providers"
+  fi
+  assert_no_plugin_path
+  expect_exit 0 "$TFPAL" lock --check "$central"
+  expect_exit 0 "$tf" init -input=false -lockfile=readonly
+  if [ -e .terraform.lock.hcl ]; then
+    fail "$tf init must not create the lock file without providers"
+  fi
+  echo "::endgroup::"
+
+  echo "::group::$tf: --check passes a root module without a lock file, and the readonly init fails if providers are required"
+  mkdir -p "$dir/no-lock"
+  cd "$dir/no-lock"
+  write_root
+  expect_exit 0 "$TFPAL" lock --check "$central"
+  expect_fail "$tf" init -input=false -lockfile=readonly
+  echo "::endgroup::"
   run_migrate "$tf" "$host" "$dir"
   unset TFPAL_TERRAFORM_COMMAND
 }

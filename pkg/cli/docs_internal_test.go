@@ -110,6 +110,13 @@ func TestHintDocs(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		dir := t.TempDir()
 		lockYAML := filepath.Join(dir, "central.yaml")
 		writeFile(t, lockYAML, centralLock)
+		// Lock files which can't be parsed make both directories fail.
+		for _, d := range []string{"a", "b"} {
+			if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, d, ".terraform.lock.hcl"), "provider {")
+		}
 		_, stderr, err := runCommand(t, &testEnv{}, "lock", "--check", lockYAML, filepath.Join(dir, "a"), filepath.Join(dir, "b"))
 		if exitCode(err) != 1 {
 			t.Fatalf("unexpected error: %v", err)
