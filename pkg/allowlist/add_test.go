@@ -51,8 +51,8 @@ providers:
     # the end
     - provider: registry.terraform.io/hashicorp/aws
       versions:
-        - "6.20.0"
-        - "6.21.0"
+          - "6.20.0"
+          - "6.21.0"
 `,
 		},
 		{
@@ -214,6 +214,177 @@ providers:
 				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.4"}},
 			},
 			want: "platforms: [linux_amd64]\nproviders:\n  - provider: registry.terraform.io/hashicorp/null\n    versions:\n      - \"3.2.3\"\n      - \"3.2.4\"",
+		},
+	}
+	runAddToAllowlistTests(t, tests)
+}
+
+// TestAddToAllowlist_versionsItemStyle tests that new items of versions follow the items of the last provider
+// whose versions is a non-empty block sequence.
+func TestAddToAllowlist_versionsItemStyle(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	null := []*allowlist.Addition{
+		{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+	}
+	tests := []*addToAllowlistTest{
+		{
+			name: "empty flow sequence follows another provider",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: [] # c
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: # c
+        - "3.2.3"
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+`,
+		},
+		{
+			name: "depth 0",
+			content: `platforms: [linux_amd64]
+providers:
+- provider: registry.terraform.io/hashicorp/random
+  versions:
+  - "3.6.3"
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+- provider: registry.terraform.io/hashicorp/random
+  versions:
+  - "3.6.3"
+- provider: registry.terraform.io/hashicorp/null
+  versions:
+  - "3.2.3"
+`,
+		},
+		{
+			name: "spaces after the dash",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+      -   "3.6.3"
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+      -   "3.6.3"
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      -   "3.2.3"
+`,
+		},
+		{
+			name: "the last provider has an empty flow sequence",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions: []
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions: []
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+        - "3.2.3"
+`,
+		},
+		{
+			name: "the last provider has a non-empty flow sequence",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions: ["4.0.6"]
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions: ["4.0.6"]
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+        - "3.2.3"
+`,
+		},
+		{
+			name:      "a tab after the dash is skipped",
+			content:   "platforms: [linux_amd64]\nproviders:\n  - provider: registry.terraform.io/hashicorp/random\n    versions:\n        - \"3.6.3\"\n  - provider: registry.terraform.io/hashicorp/tls\n    versions:\n      -\t\"4.0.6\"\n",
+			additions: null,
+			want:      "platforms: [linux_amd64]\nproviders:\n  - provider: registry.terraform.io/hashicorp/random\n    versions:\n        - \"3.6.3\"\n  - provider: registry.terraform.io/hashicorp/tls\n    versions:\n      -\t\"4.0.6\"\n  - provider: registry.terraform.io/hashicorp/null\n    versions:\n        - \"3.2.3\"\n",
+		},
+		{
+			name: "a value on the line after the dash is skipped",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions:
+      -
+        "4.0.6"
+`,
+			additions: null,
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/random
+    versions:
+        - "3.6.3"
+  - provider: registry.terraform.io/hashicorp/tls
+    versions:
+      -
+        "4.0.6"
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+        - "3.2.3"
+`,
+		},
+		{
+			name: "no provider to follow",
+			content: `platforms: [linux_amd64]
+providers:
+    - provider: registry.terraform.io/hashicorp/tls
+      versions: []
+`,
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/tls", Versions: []string{"4.0.6"}},
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			want: `platforms: [linux_amd64]
+providers:
+    - provider: registry.terraform.io/hashicorp/tls
+      versions:
+        - "4.0.6"
+    - provider: registry.terraform.io/hashicorp/null
+      versions:
+        - "3.2.3"
+`,
 		},
 	}
 	runAddToAllowlistTests(t, tests)
