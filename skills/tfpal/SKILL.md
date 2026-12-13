@@ -56,4 +56,4 @@ v0.0.3. Tell the user to upgrade, and don't fall back to guessing.
 
 If `tfpal` is not installed at all, point them at the install guide:
 
-https://github.com/suzuki-shunsuke/tfpal#install
+https://github.com/suzuki-shunsuke/tfpal/blob/main/docs/install.md
