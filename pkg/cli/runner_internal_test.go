@@ -14,6 +14,7 @@ import (
 	"github.com/suzuki-shunsuke/go-error-with-exit-code/ecerror"
 	"github.com/suzuki-shunsuke/slog-util/slogutil"
 	"github.com/suzuki-shunsuke/tfpal/pkg/command"
+	"github.com/suzuki-shunsuke/tfpal/pkg/command/commandtest"
 )
 
 const centralLock = `# This file is generated. Don't edit it.
@@ -55,6 +56,8 @@ func (fakeExecutor) Exec(_ context.Context, _ string, param *command.Param) (*co
 type testEnv struct {
 	stdin string
 	envs  map[string]string
+	// executor replaces fakeExecutor
+	executor command.Executor
 }
 
 func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, error) {
@@ -87,7 +90,11 @@ func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, erro
 		Args:    append([]string{"tfpal"}, args...),
 	}
 	logger := slogutil.New(&slogutil.InputNew{Name: "tfpal", Version: "test", Out: stderr})
-	err := newCommand(logger, env, fakeExecutor{}).ExecuteContext(t.Context())
+	var executor command.Executor = fakeExecutor{}
+	if te.executor != nil {
+		executor = te.executor
+	}
+	err := newCommand(logger, env, executor).ExecuteContext(t.Context())
 	read := func(name string) string {
 		b, rerr := os.ReadFile(filepath.Join(dir, name))
 		if rerr != nil {
@@ -247,6 +254,112 @@ func TestGenerate(t *testing.T) {
 		_, stderr, err := runCommand(t, &testEnv{}, "generate", "foo")
 		if exitCode(err) != 1 || !strings.Contains(stderr, "takes no positional argument") {
 			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+}
+
+func TestMigrate(t *testing.T) { //nolint:funlen,gocognit,cyclop
+	t.Parallel()
+	lockHCL := func(hashes ...string) string {
+		return "provider \"registry.terraform.io/hashicorp/null\" {\n  version = \"3.2.3\"\n  hashes = [\n    \"" +
+			strings.Join(hashes, "\",\n    \"") + "\",\n  ]\n}\n"
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		for name, content := range map[string]string{
+			"a": lockHCL("h1:3.2.3-linux_amd64", "h1:3.2.3-darwin_amd64", "zh:a"),
+			"b": lockHCL("h1:3.2.3-linux_amd64", "zh:replaced"),
+			"c": lockHCL("zh:a"),
+			"d": lockHCL("h1:3.2.3-linux_amd64", "zh:a"),
+		} {
+			if err := os.MkdirAll(filepath.Join(dir, "repo", name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, "repo", name, ".terraform.lock.hcl"), content)
+		}
+		return dir, filepath.Join(dir, "repo")
+	}
+	exec := func() *commandtest.FakeTF {
+		return &commandtest.FakeTF{ZH: func(_, _, _ string) []string { return []string{"zh:a"} }}
+	}
+
+	t.Run("text", func(t *testing.T) {
+		t.Parallel()
+		dir, repo := setup(t)
+		allowlistFile := filepath.Join(dir, "allowlist.yaml")
+		_, stderr, err := runCommand(t, &testEnv{executor: exec()},
+			"migrate", "--allowlist-file", allowlistFile, "--lock-file", filepath.Join(dir, "lock.yaml"), "--platform", "linux_amd64", repo)
+		if exitCode(err) != 1 {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		a := filepath.Join(repo, "a")
+		b := filepath.Join(repo, "b")
+		c := filepath.Join(repo, "c")
+		for _, s := range []string{
+			"ERROR " + filepath.Join(a, ".terraform.lock.hcl") + ":\n- registry.terraform.io/hashicorp/null 3.2.3: h1: hashes of the platforms which aren't in platforms: darwin_amd64\n",
+			"ERROR " + filepath.Join(b, ".terraform.lock.hcl") + ":\n- registry.terraform.io/hashicorp/null 3.2.3: zh: hashes aren't in the registry: zh:replaced.",
+			"ERROR " + filepath.Join(c, ".terraform.lock.hcl") + ":\n- registry.terraform.io/hashicorp/null 3.2.3: no h1: hash\n",
+			"ERROR missing platforms: darwin_amd64 (" + a + ")\nTo fix them, either:\n- add the platforms to platforms in " + allowlistFile + " and run tfpal migrate again without --platform",
+			"ERROR recreate .terraform.lock.hcl of the directories by tfpal lock with the central tf-provider-allowlist-lock.yaml after merging " + allowlistFile + " in the central repository: " + c + "\n",
+		} {
+			if !strings.Contains(stderr, s) {
+				t.Errorf("stderr doesn't contain %q:\n%s", s, stderr)
+			}
+		}
+		if strings.Contains(stderr, filepath.Join(repo, "d")) {
+			t.Errorf("a directory without issues is output:\n%s", stderr)
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+		dir, repo := setup(t)
+		writeFile(t, filepath.Join(dir, "allowlist.yaml"), "platforms: [linux_amd64]\nproviders: []\n")
+		stdout, _, err := runCommand(t, &testEnv{executor: exec(), envs: map[string]string{"TFPAL_ALLOWLIST_FILE": filepath.Join(dir, "allowlist.yaml")}},
+			"migrate", "--output", "json", "--lock-file", filepath.Join(dir, "lock.yaml"), repo)
+		if exitCode(err) != 1 {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		got := map[string]any{}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["updated"] != true || cmp.Diff([]any{"darwin_amd64"}, got["missing_platforms"]) != "" || cmp.Diff([]any{}, got["errors"]) != "" {
+			t.Fatalf("unexpected result: %s", stdout)
+		}
+		dirs, _ := got["directories"].([]any)
+		if len(dirs) != 4 {
+			t.Fatalf("unexpected directories: %s", stdout)
+		}
+		for _, d := range dirs {
+			m, _ := d.(map[string]any)
+			if m["dir"] != filepath.Join(repo, "a") {
+				continue
+			}
+			want := []any{map[string]any{
+				"type": "missing_platform", "provider": "registry.terraform.io/hashicorp/null", "version": "3.2.3",
+				"hashes": []any{"h1:3.2.3-darwin_amd64"}, "platforms": []any{"darwin_amd64"},
+			}}
+			if diff := cmp.Diff(want, m["issues"]); diff != "" {
+				t.Fatal(diff)
+			}
+		}
+	})
+
+	t.Run("exits with 3 if the allowlist file is created without issues", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, ".terraform.lock.hcl"), lockHCL("h1:3.2.3-linux_amd64", "zh:a"))
+		_, _, err := runCommand(t, &testEnv{executor: exec()},
+			"migrate", "--allowlist-file", filepath.Join(dir, "allowlist.yaml"), "--lock-file", filepath.Join(dir, "lock.yaml"), "--platform", "linux_amd64", dir)
+		if exitCode(err) != ExitCodeUpdated {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		_, _, err = runCommand(t, &testEnv{executor: exec()},
+			"migrate", "--allowlist-file", filepath.Join(dir, "allowlist.yaml"), "--lock-file", filepath.Join(dir, "lock.yaml"), dir)
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }

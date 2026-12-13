@@ -165,7 +165,58 @@ EOF
   cmp .terraform.lock.hcl "$WORK/lock.hcl" || fail "the lock file must be restored"
   assert_no_plugin_path
   echo "::endgroup::"
+  run_migrate "$tf" "$host" "$dir"
   unset TFPAL_TERRAFORM_COMMAND
+}
+
+# run_migrate <terraform command> <registry host> <work dir>
+run_migrate() {
+  local tf=$1
+  local host=$2
+  local dir="$3/migrate"
+  echo "::group::$tf: migrate"
+  mkdir -p "$dir/repo/a" "$dir/repo/b"
+  cd "$dir/repo/a"
+  cat > main.tf <<EOF
+terraform {
+  required_providers {
+    null = {
+      source  = "$host/hashicorp/null"
+      version = "3.2.3"
+    }
+  }
+}
+EOF
+  cp main.tf ../b/main.tf
+  "$tf" providers lock -platform=linux_amd64 -platform=windows_amd64
+  cd ../b
+  "$tf" providers lock -platform=linux_amd64
+  cd "$dir"
+  expect_exit 1 "$TFPAL" migrate --output json --platform linux_amd64 repo > "$dir/result.json"
+  cat "$dir/result.json" >&2
+  grep -q '"updated": true' "$dir/result.json" || fail "the allowlist file must be created"
+  grep -q "provider: $host/hashicorp/null" tf-provider-allowlist.yaml || fail "the provider must be added to the allowlist file"
+  if [ "$tf" = terraform ]; then
+    grep -q '"type": "missing_platform"' "$dir/result.json" || fail "missing_platform must be reported"
+    grep -q '"windows_amd64"' "$dir/result.json" || fail "windows_amd64 must be identified"
+    # Add the identified platform and run migrate again without --platform
+    {
+      printf 'platforms:\n  - linux_amd64\n  - windows_amd64\n'
+      sed -n '/^providers:/,$p' tf-provider-allowlist.yaml
+    } > platforms.yaml
+    mv platforms.yaml tf-provider-allowlist.yaml
+    expect_exit 0 "$TFPAL" migrate repo
+  else
+    # OpenTofu writes the h1: hashes of all platforms.
+    grep -q '"type": "other_platform"' "$dir/result.json" || fail "other_platform must be reported"
+    if grep -q '"type": "missing_platform"' "$dir/result.json"; then
+      fail "missing_platform must not be reported with OpenTofu"
+    fi
+  fi
+  if [ -e tf-provider-allowlist-lock.yaml ]; then
+    fail "migrate must not write the allowlist lock file"
+  fi
+  echo "::endgroup::"
 }
 
 run_tf115() {

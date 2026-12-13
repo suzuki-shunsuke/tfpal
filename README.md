@@ -90,12 +90,13 @@ A new version of tfpal may add a field; then old versions of tfpal fail to read 
 ```
 tfpal generate [flags]
 tfpal lock [--check] [flags] <allowlist-lock-file> [dir ...]
+tfpal migrate [flags] [dir ...]
 tfpal version
 tfpal completion <shell>
 tfpal json-schema
 ```
 
-Common flags of `generate` and `lock`:
+Common flags of `generate`, `lock`, and `migrate`:
 
 - `--terraform-command` (`TFPAL_TERRAFORM_COMMAND`): `terraform` (default) or `tofu`. `tfpal lock --check` doesn't use it
 - `--output` (`TFPAL_OUTPUT`): `text` (default) or `json`. `json` outputs the result to stdout as JSON
@@ -160,6 +161,41 @@ So always run `terraform init -lockfile=readonly` after `tfpal lock --check`. Wi
 
 The default is the update mode, not `--check`, so that forgetting the flag doesn't miss what the update mode detects. If you forget `--check` in apply, `tfpal lock` rewrites `.terraform.lock.hcl` and exits with 3 unless it is exactly up to date, which stops the job.
 
+### tfpal migrate
+
+`tfpal migrate` helps introduce tfpal into an existing monorepo (see [Introduce into an existing monorepo](#introduce-into-an-existing-monorepo)).
+
+```sh
+tfpal migrate --platform linux_amd64 --platform darwin_arm64
+```
+
+tfpal searches `.terraform.lock.hcl` in the directories (default: the current directory) recursively, skipping `.terraform` and `.git`, and does the following.
+
+1. Adds the provider versions in them to `tf-provider-allowlist.yaml`. The existing lines, including comments, aren't changed
+1. Generates `tf-provider-allowlist-lock.yaml` in memory in the same way as `tfpal generate`. It isn't written to a file
+1. Compares each `.terraform.lock.hcl` with it, and reports what `tfpal lock --check` would reject
+
+- `--allowlist-file` (`TFPAL_ALLOWLIST_FILE`): default `tf-provider-allowlist.yaml`. Created if it doesn't exist
+- `--lock-file` (`TFPAL_LOCK_FILE`): default `tf-provider-allowlist-lock.yaml`. Read if it exists, and the hashes in it are kept in the same way as `tfpal generate`. Never written
+- `--platform`: the platforms of `tf-provider-allowlist.yaml` created by tfpal. Required if the file doesn't exist, and can't be passed if it exists. Edit `platforms` in the file instead
+
+The issues reported per provider version of each `.terraform.lock.hcl`:
+
+| Type | Meaning |
+|------|---------|
+| `mismatch` | A `zh:` hash (or a hash which is neither `h1:` nor `zh:`) isn't in the allowlist lock file. The package may have been replaced or removed in the registry after the lock file was created |
+| `missing_platform` | An `h1:` hash of a platform which isn't in `platforms`. tfpal identifies the platform by getting the `h1:` hashes of other platforms from the registry |
+| `unknown_h1` | An `h1:` hash which doesn't match any platform tfpal tried. The candidate platforms which tfpal failed to get are reported too |
+| `other_platform` | OpenTofu only. An `h1:` hash of a platform which isn't in `platforms`. OpenTofu records the `h1:` hashes of all platforms, so tfpal doesn't identify the platforms |
+| `no_h1` | No `h1:` hash |
+| `not_checked` | The hashes of the version couldn't be got from the registry |
+
+Exit codes:
+
+- 0: no issue, and `tf-provider-allowlist.yaml` isn't changed
+- 3: `tf-provider-allowlist.yaml` is created or updated, without issues
+- 1: issues or other errors. `tf-provider-allowlist.yaml` is written in this case too
+
 ### JSON output
 
 `tfpal generate --output json`:
@@ -192,6 +228,40 @@ The default is the update mode, not `--check`, so that forgetting the flag doesn
 - A directory succeeded if its `errors` is empty
 - tfpal outputs one JSON after parsing flags. If flags can't be parsed, or tfpal panics, JSON may not be output. Treat no JSON as a failure
 - Adding fields is a compatible change
+
+`tfpal migrate --output json`:
+
+```json
+{
+  "allowlist_file": "tf-provider-allowlist.yaml",
+  "updated": true,
+  "missing_platforms": ["darwin_amd64"],
+  "errors": [],
+  "directories": [
+    {
+      "dir": "aws/foo",
+      "lock_file": "aws/foo/.terraform.lock.hcl",
+      "issues": [
+        {
+          "type": "missing_platform",
+          "provider": "registry.terraform.io/integrations/github",
+          "version": "6.13.0",
+          "hashes": ["h1:..."],
+          "platforms": ["darwin_amd64"]
+        }
+      ],
+      "errors": []
+    }
+  ]
+}
+```
+
+- `directories` has all directories where `.terraform.lock.hcl` is found. `issues`, `hashes`, and `platforms` are always output
+- `hashes` is the hashes of the issue. `platforms` is the platforms to add for `missing_platform`, and the candidate platforms which tfpal failed to get for `unknown_h1`
+- `missing_platforms` is all platforms of `missing_platform`
+- The top level `errors` has errors which don't belong to a directory, such as the failure to get the hashes of a provider version
+- A directory has no problem if its `issues` and `errors` are empty
+- The other rules are the same as `tfpal lock`
 
 ## Security
 
@@ -300,6 +370,19 @@ If you pass multiple directories and some are updated while others fail, `tfpal 
 - run: terraform init -input=false -lockfile=readonly
   working-directory: ${{ env.WORKING_DIR }}
 ```
+
+## Introduce into an existing monorepo
+
+Once tfpal is enabled, `tfpal lock --check` in apply and drift detection fails for a root module whose existing `.terraform.lock.hcl` contains versions or hashes which aren't in `tf-provider-allowlist-lock.yaml`, until a pull request of the root module updates the lock file.
+To enable tfpal for all root modules at once, make the existing lock files fit in the allow list first:
+
+1. Run `tfpal migrate` in the monorepo. To add to the allow list of the central repository, put its `tf-provider-allowlist.yaml` and `tf-provider-allowlist-lock.yaml` on the default branch in the working directory, or pass them by `--allowlist-file` and `--lock-file`
+1. If `missing_platform` is reported, add the platforms to `platforms` in `tf-provider-allowlist.yaml`, and run `tfpal migrate` again without `--platform`. It confirms that all versions are available for the platforms: otherwise `tfpal generate` in the central repository fails. If you don't add the platforms, recreate the lock files in step 4
+1. Put only `tf-provider-allowlist.yaml` in a pull request of the central repository, and merge it. Don't put `tf-provider-allowlist-lock.yaml` generated on your machine: `tfpal generate` in the central repository generates it
+1. Recreate `.terraform.lock.hcl` of the reported root modules (`missing_platform` you didn't fix, `other_platform`, `no_h1`) by `tfpal lock` with the central `tf-provider-allowlist-lock.yaml` after the merge. `tfpal lock` initializes the backend, so the credentials of the backend are required
+1. Confirm all root modules by `tfpal lock --check`, and enable tfpal
+
+`mismatch` means the package in the registry may have been replaced or removed after the lock file was created. Investigate it before trusting the current package.
 
 ## Reusable modules
 

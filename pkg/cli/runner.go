@@ -47,6 +47,7 @@ func newCommand(logger *slogutil.Logger, env *cobrautil.Env, executor command.Ex
 
   tfpal generate: generate tf-provider-allowlist-lock.yaml from tf-provider-allowlist.yaml
   tfpal lock: generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml
+  tfpal migrate: add the provider versions in existing .terraform.lock.hcl to tf-provider-allowlist.yaml and report lock files which the allow list would reject
 
 Run 'terraform init -lockfile=readonly' after 'tfpal lock'.
 See https://github.com/suzuki-shunsuke/tfpal for details.`,
@@ -59,12 +60,13 @@ See https://github.com/suzuki-shunsuke/tfpal for details.`,
 	cmd.AddCommand(
 		newGenerateCommand(logger, env, gf, executor),
 		newLockCommand(logger, env, gf, executor),
+		newMigrateCommand(logger, env, gf, executor),
 	)
 	jsonschema.With(cmd, schema.Schema)
 	return cobrautil.Command(env, cmd, &cobrautil.Options{})
 }
 
-// commonFlags is the flags of generate and lock.
+// commonFlags is the flags of generate, lock, and migrate.
 type commonFlags struct {
 	tfCommand string
 	output    string

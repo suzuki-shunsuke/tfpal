@@ -1,9 +1,7 @@
 package generate_test
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,86 +10,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/suzuki-shunsuke/tfpal/pkg/command"
+	"github.com/suzuki-shunsuke/tfpal/pkg/command/commandtest"
 	"github.com/suzuki-shunsuke/tfpal/pkg/controller/generate"
 )
 
-// fakeExecutor simulates `providers lock` and `providers mirror` in the directory given by -chdir.
-type fakeExecutor struct {
-	t *testing.T
-	// zh returns the zh: hashes written by `providers lock`.
-	zh func(platform string) []string
-	// allH1 writes the h1: hashes of all platforms as OpenTofu does.
-	allH1 bool
-	// fail makes `providers lock` fail for the platform.
-	fail  string
-	calls []string
-}
-
-func (f *fakeExecutor) Exec(_ context.Context, _ string, param *command.Param) (*command.Result, error) { //nolint:cyclop,funlen
-	var dir, platform, sub string
-	for _, a := range param.Args {
-		switch {
-		case strings.HasPrefix(a, "-chdir="):
-			dir = strings.TrimPrefix(a, "-chdir=")
-		case strings.HasPrefix(a, "-platform="):
-			platform = strings.TrimPrefix(a, "-platform=")
-		case a == "lock" || a == "mirror":
-			sub = a
-		}
-	}
-	mainTF, err := os.ReadFile(filepath.Join(dir, "main.tf"))
-	if err != nil {
-		return nil, err //nolint:wrapcheck
-	}
-	var provider, version string
-	for line := range strings.SplitSeq(string(mainTF), "\n") {
-		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "source  = "); ok {
-			provider = strings.Trim(v, `"`)
-		}
-		if v, ok := strings.CutPrefix(line, "version = "); ok {
-			version = strings.Trim(v, `"`)
-		}
-	}
-	f.calls = append(f.calls, fmt.Sprintf("%s %s %s %s", sub, provider, version, platform))
-	if platform == f.fail {
-		return &command.Result{ExitCode: 1, Stderr: "not available"}, nil
-	}
-	h1 := fmt.Sprintf("h1:%s-%s", version, platform)
-	if sub == "mirror" {
-		mirrorDir := param.Args[len(param.Args)-1]
-		p := filepath.Join(mirrorDir, filepath.FromSlash(provider))
-		if err := os.MkdirAll(p, 0o755); err != nil {
-			return nil, err //nolint:wrapcheck
-		}
-		index := fmt.Sprintf(`{"archives":{%q:{"hashes":[%q,"zh:x"]}}}`, platform, h1)
-		if err := os.WriteFile(filepath.Join(p, version+".json"), []byte(index), 0o600); err != nil {
-			return nil, err //nolint:wrapcheck
-		}
-		return &command.Result{}, nil
-	}
-	hashes := make([]string, 0, 4)
-	hashes = append(hashes, h1)
-	if f.allH1 {
-		hashes = []string{
-			fmt.Sprintf("h1:%s-darwin_arm64", version),
-			fmt.Sprintf("h1:%s-linux_amd64", version),
-			fmt.Sprintf("h1:%s-windows_amd64", version),
-		}
-	}
-	hashes = append(hashes, f.zh(platform)...)
-	lines := make([]string, len(hashes))
-	for i, h := range hashes {
-		lines[i] = fmt.Sprintf("    %q,", h)
-	}
-	content := fmt.Sprintf("provider %q {\n  version = %q\n  hashes = [\n%s\n  ]\n}\n", provider, version, strings.Join(lines, "\n"))
-	if err := os.WriteFile(filepath.Join(dir, ".terraform.lock.hcl"), []byte(content), 0o600); err != nil {
-		return nil, err //nolint:wrapcheck
-	}
-	return &command.Result{}, nil
-}
-
-func sameZH(string) []string {
+func sameZH(_, _, _ string) []string {
 	return []string{"zh:b", "zh:a"}
 }
 
@@ -159,7 +82,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	t.Run("creates the lock file", func(t *testing.T) {
 		t.Parallel()
 		param := setup(t, allowlistFile, nil)
-		exec := &fakeExecutor{t: t, zh: sameZH}
+		exec := &commandtest.FakeTF{ZH: sameZH}
 		ctrl := newController(t, exec)
 		result := ctrl.Run(t.Context(), param)
 		if diff := cmp.Diff(&generate.Result{Updated: true, Errors: []string{}}, result); diff != "" {
@@ -180,10 +103,10 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	t.Run("doesn't run terraform if the lock file is up to date", func(t *testing.T) {
 		t.Parallel()
 		param := setup(t, allowlistFile, new(expectedLock))
-		exec := &fakeExecutor{t: t, zh: sameZH}
+		exec := &commandtest.FakeTF{ZH: sameZH}
 		result := newController(t, exec).Run(t.Context(), param)
-		if result.Updated || len(result.Errors) != 0 || len(exec.calls) != 0 {
-			t.Fatalf("unexpected result: %+v %v", result, exec.calls)
+		if result.Updated || len(result.Errors) != 0 || len(exec.Calls) != 0 {
+			t.Fatalf("unexpected result: %+v %v", result, exec.Calls)
 		}
 	})
 
@@ -191,12 +114,12 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		t.Parallel()
 		allowlist := strings.Replace(allowlistFile, "darwin_arm64", "windows_amd64", 1)
 		param := setup(t, allowlist, new(expectedLock))
-		exec := &fakeExecutor{t: t, zh: func(string) []string { return []string{"zh:a", "zh:b", "zh:c"} }}
+		exec := &commandtest.FakeTF{ZH: func(_, _, _ string) []string { return []string{"zh:a", "zh:b", "zh:c"} }}
 		result := newController(t, exec).Run(t.Context(), param)
 		if !result.Updated || len(result.Errors) != 0 {
 			t.Fatalf("unexpected result: %+v", result)
 		}
-		if diff := cmp.Diff([]string{"lock registry.terraform.io/hashicorp/null 3.2.3 windows_amd64"}, exec.calls); diff != "" {
+		if diff := cmp.Diff([]string{"lock registry.terraform.io/hashicorp/null 3.2.3 windows_amd64"}, exec.Calls); diff != "" {
 			t.Fatal(diff)
 		}
 		got := readFile(t, param.LockFile)
@@ -214,7 +137,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		t.Parallel()
 		param := setup(t, allowlistFile, nil)
 		param.TFCommand = "tofu"
-		exec := &fakeExecutor{t: t, zh: sameZH, allH1: true}
+		exec := &commandtest.FakeTF{ZH: sameZH, AllH1: []string{"darwin_arm64", "linux_amd64", "windows_amd64"}}
 		result := newController(t, exec).Run(t.Context(), param)
 		if !result.Updated || len(result.Errors) != 0 {
 			t.Fatalf("unexpected result: %+v", result)
@@ -227,7 +150,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	t.Run("fails if zh: hashes differ between platforms", func(t *testing.T) {
 		t.Parallel()
 		param := setup(t, allowlistFile, nil)
-		exec := &fakeExecutor{t: t, zh: func(p string) []string { return []string{"zh:" + p} }}
+		exec := &commandtest.FakeTF{ZH: func(_, _, p string) []string { return []string{"zh:" + p} }}
 		result := newController(t, exec).Run(t.Context(), param)
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "differ between platforms") {
 			t.Fatalf("unexpected result: %+v", result)
@@ -241,7 +164,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		t.Parallel()
 		allowlist := strings.Replace(allowlistFile, "darwin_arm64", "windows_amd64", 1)
 		param := setup(t, allowlist, new(expectedLock))
-		exec := &fakeExecutor{t: t, zh: func(string) []string { return []string{"zh:a"} }}
+		exec := &commandtest.FakeTF{ZH: func(_, _, _ string) []string { return []string{"zh:a"} }}
 		result := newController(t, exec).Run(t.Context(), param)
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "aren't in the registry anymore: zh:b") {
 			t.Fatalf("unexpected result: %+v", result)
@@ -254,7 +177,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	t.Run("fails if providers lock fails", func(t *testing.T) {
 		t.Parallel()
 		param := setup(t, allowlistFile, nil)
-		exec := &fakeExecutor{t: t, zh: sameZH, fail: "darwin_arm64"}
+		exec := &commandtest.FakeTF{ZH: sameZH, Fail: func(_, _, p string) bool { return p == "darwin_arm64" }}
 		result := newController(t, exec).Run(t.Context(), param)
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "The version may not be available for the platform:\nnot available") {
 			t.Fatalf("unexpected result: %+v", result)
@@ -264,7 +187,7 @@ func TestRun(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	t.Run("fails if the allowlist file is invalid", func(t *testing.T) {
 		t.Parallel()
 		param := setup(t, "platforms: []\nproviders: []\n", nil)
-		result := newController(t, &fakeExecutor{t: t}).Run(t.Context(), param)
+		result := newController(t, &commandtest.FakeTF{}).Run(t.Context(), param)
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "is invalid") {
 			t.Fatalf("unexpected result: %+v", result)
 		}
