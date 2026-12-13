@@ -33,6 +33,16 @@ Or download a binary from [GitHub Releases](https://github.com/suzuki-shunsuke/t
 go install github.com/suzuki-shunsuke/tfpal/cmd/tfpal@latest
 ```
 
+## Installing the Agent Skill
+
+tfpal ships a single skill. It holds no documentation of its own: it tells the coding agent to read the documentation embedded in the tfpal binary with `tfpal docs list` and `tfpal docs show <name>`, so the agent always reads the documentation of the version it is actually running.
+
+[gh skill install](https://cli.github.com/manual/gh_skill_install):
+
+```sh
+gh skill install suzuki-shunsuke/tfpal tfpal
+```
+
 ## Documentation
 
 The documentation is split by topic under [`docs/`](docs). These documents are embedded in the tfpal binary, so `tfpal docs list` and `tfpal docs show <name>` (tfpal >= v0.0.3) serve exactly what is listed below, matching the version that is installed.
