@@ -28,6 +28,10 @@ With some versions of Terraform such as v1.15.6, which install providers before 
 
 Whatever the result is, including SIGINT and SIGTERM, tfpal restores `.terraform.lock.hcl` (or leaves the new content) and removes `.terraform/plugin_path` and the temporary plugin directory. The other contents of `.terraform`, such as modules, remain.
 
+`.terraform.lock.hcl` can be a symbolic link, e.g. to share a lock file among directories.
+A symbolic link to a file is kept, and the file at the end of the link is updated.
+If no file exists at the end of the link, tfpal fails in the directory without running terraform and changes nothing, with or without `--check`: fix the symbolic link, or remove it and run `tfpal lock` again.
+
 To pass arguments to the `init` commands run by tfpal, use the environment variable `TF_CLI_ARGS_init` of Terraform, e.g. `-backend-config`. Don't pass `-upgrade` and `-lockfile`.
 `TF_CLI_ARGS_init=-backend=false` works only for configurations without a backend block, such as reusable modules: with a backend block, `terraform providers` fails.
 
