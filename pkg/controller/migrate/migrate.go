@@ -178,9 +178,11 @@ func (r *run) canceled(ctx context.Context) bool {
 }
 
 func (r *run) run(ctx context.Context) {
-	dirs, err := findLockFiles(r.param.Dirs)
-	if err != nil {
-		r.addError(err.Error())
+	dirs, errs := findLockFiles(r.param.Dirs)
+	for _, e := range errs {
+		r.addError(e)
+	}
+	if len(dirs) == 0 {
 		return
 	}
 	r.result.Directories = dirs
@@ -206,13 +208,22 @@ func (r *run) run(ctx context.Context) {
 // findLockFiles finds .terraform.lock.hcl files in the directories.
 // Directories named .terraform and .git and symbolic links to directories are skipped.
 // A symbolic link to a file named .terraform.lock.hcl is read as the lock file of the directory where it is.
-func findLockFiles(roots []string) ([]*DirResult, error) {
+// Errors of the search, such as a directory which can't be read, are returned and the search continues.
+// If no lock file is found, the error is added to the end of the errors.
+func findLockFiles(roots []string) ([]*DirResult, []string) {
 	var dirs []*DirResult
+	var errs []string
 	seen := map[string]struct{}{}
+	seenErrs := map[string]struct{}{}
 	for _, root := range roots {
-		found, err := walk(root)
-		if err != nil {
-			return nil, fmt.Errorf("search %s in %s: %w", LockHCL, root, err)
+		found, walkErrs := walk(root)
+		for _, err := range walkErrs {
+			msg := fmt.Sprintf("search %s in %s: %s", LockHCL, root, err)
+			if _, ok := seenErrs[msg]; ok {
+				continue
+			}
+			seenErrs[msg] = struct{}{}
+			errs = append(errs, msg)
 		}
 		for _, p := range found {
 			if _, ok := seen[p]; ok {
@@ -228,17 +239,25 @@ func findLockFiles(roots []string) ([]*DirResult, error) {
 		}
 	}
 	if len(dirs) == 0 {
-		return nil, fmt.Errorf("no %s is found in %s", LockHCL, strings.Join(roots, ", "))
+		errs = append(errs, fmt.Sprintf("no %s is found in %s", LockHCL, strings.Join(roots, ", ")))
 	}
-	return dirs, nil
+	return dirs, errs
 }
 
-// walk returns the paths of the lock files in the directory.
-func walk(root string) ([]string, error) {
+// walk returns the paths of the lock files in the directory and the errors of the search.
+// A directory which can't be read is skipped, and the search continues.
+func walk(root string) ([]string, []error) {
 	var found []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	var errs []error
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			if d != nil && d.IsDir() {
+				// WalkDir calls the function again with the error when it fails to read the directory.
+				return filepath.SkipDir
+			}
+			// e.g. Lstat of the root fails. WalkDir ends.
+			return nil
 		}
 		if d.IsDir() {
 			if p != root && (d.Name() == ".terraform" || d.Name() == ".git") {
@@ -251,7 +270,7 @@ func walk(root string) ([]string, error) {
 		}
 		return nil
 	})
-	return found, err //nolint:wrapcheck
+	return found, errs
 }
 
 // isLockFile returns true if the entry is a file named .terraform.lock.hcl or a symbolic link to a file.
