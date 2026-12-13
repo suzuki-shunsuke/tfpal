@@ -3,6 +3,7 @@ package lock_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -284,6 +285,41 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 			t.Fatalf("the lock file must not be left: %q", got)
 		}
 		assertCleaned(t, dir, tempDir)
+	})
+
+	t.Run("doesn't leave the lock file if the readonly init fails or is canceled", func(t *testing.T) {
+		t.Parallel()
+		for _, canceled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("canceled=%t", canceled), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+					"init -input=false -json": initCreatingPluginPath,
+					"init -input=false -lockfile=readonly": func(string, []string, int) (*command.Result, error) {
+						if canceled {
+							cancel()
+							return nil, context.Canceled
+						}
+						return nil, errors.New("failed to execute the command")
+					},
+					"init": initCreatingPluginPath,
+					"providers": func(string, []string, int) (*command.Result, error) {
+						return &command.Result{ExitCode: 1, Stderr: "Backend initialization required"}, nil
+					},
+				}}
+				ctrl, tempDir := newController(t, exec)
+				results := ctrl.Run(ctx, newParam(dir))
+				if results[0].Updated || len(results[0].Errors) == 0 {
+					t.Fatalf("unexpected result: %+v", results[0])
+				}
+				if got, ok := readLock(t, dir); ok {
+					t.Fatalf("the lock file must not be left: %q", got)
+				}
+				assertCleaned(t, dir, tempDir)
+			})
+		}
 	})
 
 	t.Run("keeps the existing lock file if no provider is required", func(t *testing.T) {
