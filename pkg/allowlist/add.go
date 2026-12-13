@@ -3,6 +3,7 @@ package allowlist
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -56,6 +57,9 @@ func NewAllowlistFile(platforms []string, additions []*Addition) string {
 	}
 	return b.String()
 }
+
+// emptyFlowPattern matches an empty flow sequence at the start of a text.
+var emptyFlowPattern = regexp.MustCompile(`^\[\s*\]`)
 
 // insertion is lines inserted after a line of the original content.
 type insertion struct {
@@ -196,6 +200,15 @@ func indentOf(line string) int {
 // including the following comment lines indented at least as deep as the item.
 func (e *editor) endOfItem(item *yaml.Node, itemIndent int) int {
 	end := lastLine(item) - 1
+	// Nodes have only the start positions, so the lines indented deeper than the item,
+	// such as the closing bracket of a flow sequence written over lines, belong to the item.
+	for end+1 < len(e.lines) {
+		next := e.lines[end+1]
+		if strings.TrimSpace(next) == "" || indentOf(next) <= itemIndent {
+			break
+		}
+		end++
+	}
 	for end+1 < len(e.lines) {
 		next := e.lines[end+1]
 		trimmed := strings.TrimSpace(next)
@@ -226,9 +239,14 @@ func (e *editor) insert(after int, lines []string) {
 }
 
 // replaceEmptyFlow replaces an empty flow sequence with lines after the line of the key.
-func (e *editor) replaceEmptyFlow(seq *yaml.Node, lines []string) {
+func (e *editor) replaceEmptyFlow(seq *yaml.Node, lines []string) error {
+	runes := []rune(e.lines[seq.Line-1])
+	if seq.Column-1 > len(runes) || !emptyFlowPattern.MatchString(string(runes[seq.Column-1:])) {
+		return fmt.Errorf("write the empty list at line %d as [] on one line, or in the block style", seq.Line)
+	}
 	e.emptyFlows = append(e.emptyFlows, &emptyFlow{line: seq.Line - 1, column: seq.Column - 1})
 	e.insert(seq.Line-1, lines)
+	return nil
 }
 
 func (e *editor) addVersions(item *yaml.Node, versions []string) error {
@@ -245,8 +263,7 @@ func (e *editor) addVersions(item *yaml.Node, versions []string) error {
 		for i, v := range versions {
 			lines[i] = indent + "- " + quote(v)
 		}
-		e.replaceEmptyFlow(seq, lines)
-		return nil
+		return e.replaceEmptyFlow(seq, lines)
 	}
 	last := seq.Content[len(seq.Content)-1]
 	prefix, err := e.itemPrefix(last)
@@ -281,8 +298,7 @@ func (e *editor) addProviders(key, seq *yaml.Node, additions []*Addition) error 
 		for _, a := range additions {
 			lines = append(lines, providerLines(prefix, a)...)
 		}
-		e.replaceEmptyFlow(seq, lines)
-		return nil
+		return e.replaceEmptyFlow(seq, lines)
 	}
 	last := seq.Content[len(seq.Content)-1]
 	if last.Kind != yaml.MappingNode || len(last.Content) == 0 || last.Style&yaml.FlowStyle != 0 {
@@ -306,7 +322,7 @@ func (e *editor) apply() string {
 	lines := slices.Clone(e.lines)
 	for _, f := range e.emptyFlows {
 		runes := []rune(lines[f.line])
-		rest := strings.TrimPrefix(string(runes[f.column:]), "[]")
+		rest := emptyFlowPattern.ReplaceAllString(string(runes[f.column:]), "")
 		head := strings.TrimRight(string(runes[:f.column]), " ")
 		if rest = strings.TrimSpace(rest); rest != "" {
 			// a comment after []

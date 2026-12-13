@@ -134,6 +134,86 @@ providers: []
 			wantErr: "invalid",
 		},
 		{
+			name: "empty flow sequence with a space",
+			content: `platforms: [linux_amd64]
+providers: [ ]
+`,
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.3"
+`,
+		},
+		{
+			name: "empty flow sequence over lines",
+			content: `platforms: [linux_amd64]
+providers: [
+]
+`,
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.3"}},
+			},
+			wantErr: "on one line",
+		},
+		{
+			name: "a version and a new provider after the same line, and a flow sequence over lines before them",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/aws
+    versions: [
+      "6.20.0",
+    ]
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.3"
+`,
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/integrations/github", Versions: []string{"6.13.0"}},
+				{Provider: "registry.terraform.io/hashicorp/null", Versions: []string{"3.2.4"}},
+			},
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/aws
+    versions: [
+      "6.20.0",
+    ]
+  - provider: registry.terraform.io/hashicorp/null
+    versions:
+      - "3.2.3"
+      - "3.2.4"
+  - provider: registry.terraform.io/integrations/github
+    versions:
+      - "6.13.0"
+`,
+		},
+		{
+			name: "a new provider after a flow sequence over lines",
+			content: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+    ]
+`,
+			additions: []*allowlist.Addition{
+				{Provider: "registry.terraform.io/integrations/github", Versions: []string{"6.13.0"}},
+			},
+			want: `platforms: [linux_amd64]
+providers:
+  - provider: registry.terraform.io/hashicorp/null
+    versions: [
+      "3.2.3",
+    ]
+  - provider: registry.terraform.io/integrations/github
+    versions:
+      - "6.13.0"
+`,
+		},
+		{
 			name:    "no trailing newline",
 			content: "platforms: [linux_amd64]\nproviders:\n  - provider: registry.terraform.io/hashicorp/null\n    versions:\n      - \"3.2.3\"",
 			additions: []*allowlist.Addition{
