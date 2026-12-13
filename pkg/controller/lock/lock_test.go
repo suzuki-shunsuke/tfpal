@@ -3,6 +3,7 @@ package lock_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,6 +34,23 @@ provider "registry.terraform.io/hashicorp/null" {
     "zh:330",
   ]
 }
+`
+
+const noProvidersOutput = `
+Providers required by configuration:
+.
+
+`
+
+const builtinProvidersOutput = `
+Providers required by configuration:
+.
+└── provider[terraform.io/builtin/terraform]
+
+`
+
+const headerOnlyLock = `# This file is maintained automatically by "terraform init".
+# Manual edits may be lost in future updates.
 `
 
 func testLock() *allowlist.LockFile {
@@ -196,6 +214,147 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 		assertCleaned(t, dir, tempDir)
 		if !strings.HasPrefix(exec.calls[0].args[len(exec.calls[0].args)-1], "-plugin-dir="+tempDir) {
 			t.Errorf("init must use the empty plugin directory: %v", exec.calls[0].args)
+		}
+	})
+
+	t.Run("doesn't create the lock file if no provider is required", func(t *testing.T) {
+		t.Parallel()
+		for name, output := range map[string]string{
+			"no provider":  noProvidersOutput,
+			"builtin only": builtinProvidersOutput,
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+					"init": initCreatingPluginPath,
+					"providers": func(string, []string, int) (*command.Result, error) {
+						return &command.Result{Stdout: output}, nil
+					},
+				}}
+				ctrl, tempDir := newController(t, exec)
+				results := ctrl.Run(t.Context(), newParam(dir))
+				want := []*lock.DirResult{{Dir: dir, LockFile: filepath.Join(dir, ".terraform.lock.hcl"), Errors: []string{}}}
+				if diff := cmp.Diff(want, results); diff != "" {
+					t.Fatal(diff)
+				}
+				if got, ok := readLock(t, dir); ok {
+					t.Fatalf("the lock file must not be created: %q", got)
+				}
+				assertCleaned(t, dir, tempDir)
+			})
+		}
+	})
+
+	t.Run("doesn't create the lock file if no provider is required after initializing the backend", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+			"init -input=false -json": initCreatingPluginPath,
+			"init -input=false -lockfile=readonly": func(string, []string, int) (*command.Result, error) {
+				return &command.Result{}, nil
+			},
+			"init": initCreatingPluginPath,
+			"providers": func(_ string, _ []string, n int) (*command.Result, error) {
+				if n == 1 {
+					return &command.Result{ExitCode: 1, Stderr: "Backend initialization required"}, nil
+				}
+				return &command.Result{Stdout: noProvidersOutput}, nil
+			},
+		}}
+		ctrl, tempDir := newController(t, exec)
+		results := ctrl.Run(t.Context(), newParam(dir))
+		if results[0].Updated || len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		readonly := false
+		for _, c := range exec.calls {
+			if strings.Contains(strings.Join(c.args, " "), "-lockfile=readonly") {
+				readonly = true
+				if !c.lockExists || c.lock != headerOnlyLock {
+					t.Errorf("the readonly init must run with the lock file without providers: %q", c.lock)
+				}
+			} else if c.lockExists {
+				t.Errorf("the lock file must not exist while %v", c.args)
+			}
+		}
+		if !readonly {
+			t.Fatal("the backend must be initialized by the readonly init")
+		}
+		if got, ok := readLock(t, dir); ok {
+			t.Fatalf("the lock file must not be left: %q", got)
+		}
+		assertCleaned(t, dir, tempDir)
+	})
+
+	t.Run("doesn't leave the lock file if the readonly init fails or is canceled", func(t *testing.T) {
+		t.Parallel()
+		for _, canceled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("canceled=%t", canceled), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+					"init -input=false -json": initCreatingPluginPath,
+					"init -input=false -lockfile=readonly": func(string, []string, int) (*command.Result, error) {
+						if canceled {
+							cancel()
+							return nil, context.Canceled
+						}
+						return nil, errors.New("failed to execute the command")
+					},
+					"init": initCreatingPluginPath,
+					"providers": func(string, []string, int) (*command.Result, error) {
+						return &command.Result{ExitCode: 1, Stderr: "Backend initialization required"}, nil
+					},
+				}}
+				ctrl, tempDir := newController(t, exec)
+				results := ctrl.Run(ctx, newParam(dir))
+				if results[0].Updated || len(results[0].Errors) == 0 {
+					t.Fatalf("unexpected result: %+v", results[0])
+				}
+				if got, ok := readLock(t, dir); ok {
+					t.Fatalf("the lock file must not be left: %q", got)
+				}
+				assertCleaned(t, dir, tempDir)
+			})
+		}
+	})
+
+	t.Run("keeps the existing lock file if no provider is required", func(t *testing.T) {
+		t.Parallel()
+		for name, tt := range map[string]struct {
+			lock    string
+			updated bool
+		}{
+			"without providers": {lock: headerOnlyLock},
+			"with providers":    {lock: expectedLock, updated: true},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				writeLock(t, dir, tt.lock)
+				exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+					"init": initCreatingPluginPath,
+					"providers": func(string, []string, int) (*command.Result, error) {
+						return &command.Result{Stdout: noProvidersOutput}, nil
+					},
+				}}
+				ctrl, tempDir := newController(t, exec)
+				results := ctrl.Run(t.Context(), newParam(dir))
+				if results[0].Updated != tt.updated || len(results[0].Errors) != 0 {
+					t.Fatalf("unexpected result: %+v", results[0])
+				}
+				got, ok := readLock(t, dir)
+				if !ok {
+					t.Fatal("the existing lock file must not be removed")
+				}
+				if diff := cmp.Diff(headerOnlyLock, got); diff != "" {
+					t.Fatal(diff)
+				}
+				assertCleaned(t, dir, tempDir)
+			})
 		}
 	})
 
@@ -511,10 +670,7 @@ func TestRun_check(t *testing.T) {
 		wantErr string
 	}{
 		{name: "passes a lock file whose hashes are allowed", lock: new(expectedLock)},
-		{
-			name:    "fails if the lock file doesn't exist",
-			wantErr: "doesn't exist",
-		},
+		{name: "passes if the lock file doesn't exist"},
 		{
 			name:    "fails if the version isn't allowed",
 			lock:    new(strings.ReplaceAll(expectedLock, "3.3.0", "3.4.0")),

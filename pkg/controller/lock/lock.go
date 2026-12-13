@@ -99,7 +99,9 @@ func (c *Controller) check(param *Param, result *DirResult) {
 		return
 	}
 	if !exists {
-		result.Errors = append(result.Errors, result.LockFile+" doesn't exist. Create it by tfpal lock without --check")
+		// --check can't tell whether providers are required without running terraform.
+		// If they are, the following `terraform init -lockfile=readonly` fails.
+		c.Logger.Info(result.LockFile + " doesn't exist, so it isn't checked")
 		return
 	}
 	locked, err := allowlist.ParseLockHCL([]byte(content), result.LockFile)
@@ -124,12 +126,7 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 	}
 	var existing []*allowlist.LockedHCLProvider
 	if exists {
-		// The existing lock file is used only to keep the selected versions, so a broken lock file is regenerated.
-		existing, err = allowlist.ParseLockHCL([]byte(current), result.LockFile)
-		if err != nil {
-			c.Logger.Warn("ignore the existing lock file because it can't be parsed", "lock_file", result.LockFile, "error", err)
-			existing = nil
-		}
+		existing = c.parseExisting(current, result.LockFile)
 	}
 	lr := &lister{
 		ctrl:     c,
@@ -152,6 +149,28 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 	if len(errs) > 0 {
 		result.Title = allowlistErrorTitle(result.Dir, param.LockName)
 		result.Errors = append(result.Errors, errs...)
+		return
+	}
+	c.write(param, result, providers, current, exists)
+}
+
+// parseExisting parses the existing lock file.
+// It is used only to keep the selected versions, so a broken lock file is ignored and regenerated.
+func (c *Controller) parseExisting(content, lockFile string) []*allowlist.LockedHCLProvider {
+	existing, err := allowlist.ParseLockHCL([]byte(content), lockFile)
+	if err != nil {
+		c.Logger.Warn("ignore the existing lock file because it can't be parsed", "lock_file", lockFile, "error", err)
+		return nil
+	}
+	return existing
+}
+
+// write writes .terraform.lock.hcl if it differs from the providers.
+func (c *Controller) write(param *Param, result *DirResult, providers []*allowlist.LockedHCLProvider, current string, exists bool) {
+	if len(providers) == 0 && !exists {
+		// Like terraform init, don't create a lock file without providers.
+		// An existing lock file is kept and rewritten like terraform init does.
+		c.Logger.Info("no provider is required, so " + result.LockFile + " isn't created")
 		return
 	}
 	content := allowlist.RenderLockHCL(param.TFCommand, providers)

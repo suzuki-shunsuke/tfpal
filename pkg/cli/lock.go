@@ -44,7 +44,10 @@ Run 'terraform init -lockfile=readonly' after this command.
 Don't run it if this command exits with 1.
 
 Exit codes:
-  0: .terraform.lock.hcl satisfies the allow list
+  0: .terraform.lock.hcl satisfies the allow list,
+     no provider is required and .terraform.lock.hcl isn't created,
+     or .terraform.lock.hcl doesn't exist with --check
+     ('terraform init -lockfile=readonly' checks whether providers are required)
   3: .terraform.lock.hcl is created or updated
   1: other errors`,
 		Args: cobra.ArbitraryArgs,
