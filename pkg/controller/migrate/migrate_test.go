@@ -285,6 +285,41 @@ providers:
 		}
 	})
 
+	t.Run("overlapping directories report the error of each directory", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":     lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"x/y/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+		})
+		x := filepath.Join(e.root, "repo", "x")
+		makeUnreadable(t, filepath.Join(x, "y"))
+		e.param.Dirs = []string{e.param.Dirs[0], x}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 2 ||
+			!strings.HasPrefix(result.Errors[0], "search .terraform.lock.hcl in "+e.param.Dirs[0]+": ") ||
+			!strings.HasPrefix(result.Errors[1], "search .terraform.lock.hcl in "+x+": ") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
+	t.Run("an unreadable directory argument", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, map[string]string{
+			"a":        lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+			"secret/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64", "zh:a", "zh:b")),
+		})
+		secret := filepath.Join(e.root, "repo", "secret")
+		makeUnreadable(t, secret)
+		e.param.Dirs = []string{secret, filepath.Join(e.root, "repo", "a")}
+		result := run(t, t.Context(), &commandtest.FakeTF{ZH: sameZH}, e.param)
+		if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], "search .terraform.lock.hcl in "+secret+": ") {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+		if len(result.Directories) != 1 || !result.Updated {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	})
+
 	t.Run("only unreadable directories", func(t *testing.T) {
 		t.Parallel()
 		e := setup(t, map[string]string{"secret/b": lockHCL(block(null, "3.2.3", "h1:3.2.3-linux_amd64"))})
