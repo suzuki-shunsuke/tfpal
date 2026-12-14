@@ -24,10 +24,11 @@ tfpal runs the same commands as with Terraform and OpenTofu (see [tfpal lock](lo
 
 1. tfpal detects whether Terragrunt runs Terraform or OpenTofu in the directory from the first line of `terragrunt run -- version` (`Terraform v...` or `OpenTofu v...`). If it can't, e.g. with Terragrunt older than v0.73.0 or without `TG_EXPERIMENT=cli-redesign` on v0.74.0 to v0.77.21, tfpal fails in the directory
 2. tfpal moves `.terraform.lock.hcl` aside and puts a lock file without providers in its place during the listing
-3. tfpal runs `init` with an empty plugin directory and `providers` by `terragrunt run --tf-forward-stdout --download-dir <temporary directory>`. `providers` is run with `--no-auto-init`, so that Terragrunt doesn't run `init` without the empty plugin directory
+3. tfpal runs `init` with an empty plugin directory and `providers` by `terragrunt run --tf-forward-stdout --download-dir <directory>/.terragrunt-cache/tfpal-<random>`. `providers` is run with `--no-auto-init`, so that Terragrunt doesn't run `init` without the empty plugin directory
 4. tfpal writes `.terraform.lock.hcl` in the directory in the format of the detected tool: the header `terraform init` or `tofu init`, and the addresses of the registry of the tool. So the allow list must have the provider addresses of the tool Terragrunt runs
 
-tfpal removes the temporary download directory afterwards, so it doesn't use or change `.terragrunt-cache` in the directory.
+tfpal removes the temporary download directory afterwards (and `.terragrunt-cache` if tfpal created it), so it doesn't use or change the other contents of `.terragrunt-cache` in the directory.
+The temporary download directory is in the directory, not in the system's temporary directory, so that a tool manager such as aqua finds its configuration (e.g. `aqua.yaml`) when Terragrunt runs terraform there.
 Terragrunt older than v1.0.0 doesn't copy a unit without `terraform { source }` to the download directory and runs the commands in the unit itself. Then `.terraform` is created in the unit as with Terraform, and tfpal removes `.terraform/plugin_path` in it.
 Because of this, Terragrunt downloads the modules and initializes the backend again in each run, which takes time.
 The providers given by `generate` blocks of `terragrunt.hcl` are listed, because Terragrunt generates the files before running the commands.

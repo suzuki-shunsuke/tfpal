@@ -26,8 +26,11 @@ type lister struct {
 	existing  []*allowlist.LockedHCLProvider
 	pluginDir string
 	// downloadDir is the temporary directory passed to Terragrunt's --download-dir.
+	// It is an absolute path in .terragrunt-cache of the directory.
 	// It is empty unless TFCommand is terragrunt.
 	downloadDir string
+	// cacheDirCreated is true if tfpal created .terragrunt-cache in the directory for downloadDir.
+	cacheDirCreated bool
 	// tool is the command which runs the configuration: terraform or tofu.
 	// It is TFCommand unless TFCommand is terragrunt, in which case it is detected.
 	tool string
@@ -187,6 +190,11 @@ func (lr *lister) removeTempDirs() []string {
 			errs = append(errs, "remove the temporary download directory: "+err.Error())
 		}
 	}
+	if lr.cacheDirCreated {
+		if err := os.Remove(lr.cacheDir()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Sprintf("remove %s: %s", lr.cacheDir(), err))
+		}
+	}
 	return errs
 }
 
@@ -231,12 +239,35 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 
 // prepareTerragrunt creates the temporary download directory and detects the tool.
 func (lr *lister) prepareTerragrunt(ctx context.Context) error {
-	downloadDir, err := os.MkdirTemp(lr.ctrl.TempDir, "tfpal-terragrunt-download-dir-")
+	cacheDir := lr.cacheDir()
+	if _, err := os.Lstat(cacheDir); errors.Is(err, fs.ErrNotExist) {
+		if err := os.Mkdir(cacheDir, 0o755); err != nil { //nolint:mnd
+			return fmt.Errorf("create %s: %w", cacheDir, err)
+		}
+		lr.cacheDirCreated = true
+	} else if err != nil {
+		return fmt.Errorf("check %s: %w", cacheDir, err)
+	}
+	downloadDir, err := os.MkdirTemp(cacheDir, "tfpal-")
 	if err != nil {
 		return fmt.Errorf("create a temporary download directory: %w", err)
 	}
+	// Terragrunt resolves a relative path from the directory.
+	downloadDir, err = filepath.Abs(downloadDir)
+	if err != nil {
+		return fmt.Errorf("get the absolute path of the temporary download directory: %w", err)
+	}
 	lr.downloadDir = downloadDir
 	return lr.detectTool(ctx)
+}
+
+// cacheDir is the default download directory of Terragrunt in the directory.
+// The temporary download directory is created in it instead of the system's temporary directory,
+// so that a tool manager such as aqua finds its configuration from the directory where Terragrunt runs terraform,
+// as it does from the directory itself.
+// .terragrunt-cache is usually ignored by git, and isn't copied by Terragrunt and searched by tfpal migrate.
+func (lr *lister) cacheDir() string {
+	return filepath.Join(lr.dir, ".terragrunt-cache")
 }
 
 // prepare creates the temporary directories, detects the tool with Terragrunt, and moves the lock file aside.

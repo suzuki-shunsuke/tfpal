@@ -152,13 +152,19 @@ func assertTGCleaned(t *testing.T, dir, tempDir string) {
 	if len(entries) != 0 {
 		t.Errorf("the temporary plugin and download directories must be removed: %v", entries)
 	}
+	// .terragrunt-cache created by tfpal is removed.
+	if _, err := os.Stat(filepath.Join(dir, ".terragrunt-cache")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".terragrunt-cache created by tfpal must be removed: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".terraform")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf(".terraform must not be created in the working directory: %v", err)
 	}
 }
 
 // assertTGCommands checks the commands and the flags of Terragrunt.
-func assertTGCommands(t *testing.T, calls []*tgCall, tempDir string, want []string) {
+// The temporary download directory must be in .terragrunt-cache of dir,
+// so that aqua finds its configuration from the directory where Terragrunt runs terraform.
+func assertTGCommands(t *testing.T, calls []*tgCall, dir string, want []string) {
 	t.Helper()
 	got := make([]string, len(calls))
 	for i, c := range calls {
@@ -166,7 +172,7 @@ func assertTGCommands(t *testing.T, calls []*tgCall, tempDir string, want []stri
 		if c.name != "terragrunt" {
 			t.Errorf("the command must be terragrunt: %s", c.name)
 		}
-		if filepath.Dir(c.downloadDir) != tempDir || c.downloadDir != calls[0].downloadDir {
+		if filepath.Dir(c.downloadDir) != filepath.Join(dir, ".terragrunt-cache") || !filepath.IsAbs(c.downloadDir) || c.downloadDir != calls[0].downloadDir {
 			t.Errorf("the temporary download directory must be used: %s", c.downloadDir)
 		}
 		// init doesn't disable the auto-init, so that Terragrunt initializes the units of dependency blocks.
@@ -219,7 +225,7 @@ func TestRun_terragrunt(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop
 					t.Fatal(diff)
 				}
 				assertTGCleaned(t, dir, tempDir)
-				assertTGCommands(t, exec.calls, tempDir, []string{"version", "init -input=false -plugin-dir=" + exec.calls[1].args[2][len("-plugin-dir="):], "providers"})
+				assertTGCommands(t, exec.calls, dir, []string{"version", "init -input=false -plugin-dir=" + exec.calls[1].args[2][len("-plugin-dir="):], "providers"})
 				if !strings.HasPrefix(exec.calls[1].args[2], "-plugin-dir="+tempDir) {
 					t.Errorf("init must use the empty plugin directory: %v", exec.calls[1].args)
 				}
@@ -251,6 +257,36 @@ func TestRun_terragrunt(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop
 			t.Fatalf("unexpected result: %+v", results[0])
 		}
 		assertCleaned(t, dir, tempDir)
+	})
+
+	t.Run("keeps .terragrunt-cache of the user", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		cached := filepath.Join(dir, ".terragrunt-cache", "hash1", "main.tf")
+		if err := os.MkdirAll(filepath.Dir(cached), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cached, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exec := &tgExecutor{t: t, version: "Terraform v1.17.3", handlers: map[string]func(*tgCall, int) (*command.Result, error){
+			"init": tgInit,
+			"providers": func(*tgCall, int) (*command.Result, error) {
+				return &command.Result{Stdout: providersOutput}, nil
+			},
+		}}
+		ctrl, _ := newController(t, exec)
+		results := ctrl.Run(t.Context(), tgParam(dir))
+		if !results[0].Updated || len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		entries, err := os.ReadDir(filepath.Join(dir, ".terragrunt-cache"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "hash1" {
+			t.Errorf("only the temporary download directory must be removed from .terragrunt-cache: %v", entries)
+		}
 	})
 
 	t.Run("creates the lock file of OpenTofu", func(t *testing.T) {
