@@ -78,14 +78,17 @@ func (lr *lister) detectTool(ctx context.Context) error {
 		lr.tool = "tofu"
 		return nil
 	}
-	return fmt.Errorf("failed to detect whether Terragrunt runs Terraform or OpenTofu from the output of 'terragrunt run -- version'. Terragrunt v0.73.0 or later is required.\nterragrunt output:\n%s", result.Output())
+	return fmt.Errorf("failed to detect whether Terragrunt runs Terraform or OpenTofu from the output of 'terragrunt run -- version'. 'terragrunt run' is required: Terragrunt v0.73.0 or later is required, and v0.74.0 to v0.77.21 require TG_EXPERIMENT=cli-redesign.\nterragrunt output:\n%s", result.Output())
 }
 
 // removePluginPath removes .terraform/plugin_path so that the following init doesn't use the empty plugin directory.
-// With Terragrunt, .terraform is in the temporary download directory.
+// With Terragrunt, .terraform is usually in the temporary download directory,
+// but Terragrunt older than v1.0.0 runs the commands in the directory itself if terraform { source } isn't set.
 func (lr *lister) removePluginPath() error {
 	if lr.terragrunt() {
-		return lr.removePluginPathInDownloadDir()
+		if err := lr.removePluginPathInDownloadDir(); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(filepath.Join(lr.dir, ".terraform", "plugin_path")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove .terraform/plugin_path: %w", err)

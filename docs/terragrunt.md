@@ -7,6 +7,7 @@ description: "`tfpal lock --terraform-command terragrunt`: generating .terraform
 `tfpal lock` supports [Terragrunt](https://terragrunt.gruntwork.io/) units with `--terraform-command terragrunt`.
 `tfpal generate` and `tfpal migrate` don't: run them with `terraform` or `tofu`.
 Terragrunt v0.73.0 or later is required, because tfpal uses `terragrunt run`.
+Terragrunt v0.74.0 to v0.77.21 require `TG_EXPERIMENT=cli-redesign` for `terragrunt run`.
 
 ```sh
 cd units/foo
@@ -21,12 +22,13 @@ terragrunt run -- init -input=false -lockfile=readonly
 
 tfpal runs the same commands as with Terraform and OpenTofu (see [tfpal lock](lock.md)), but through `terragrunt run` in each directory.
 
-1. tfpal detects whether Terragrunt runs Terraform or OpenTofu in the directory from the first line of `terragrunt run -- version` (`Terraform v...` or `OpenTofu v...`). If it can't, e.g. with Terragrunt older than v0.73.0, tfpal fails in the directory
+1. tfpal detects whether Terragrunt runs Terraform or OpenTofu in the directory from the first line of `terragrunt run -- version` (`Terraform v...` or `OpenTofu v...`). If it can't, e.g. with Terragrunt older than v0.73.0 or without `TG_EXPERIMENT=cli-redesign` on v0.74.0 to v0.77.21, tfpal fails in the directory
 2. tfpal moves `.terraform.lock.hcl` aside and puts a lock file without providers in its place during the listing
 3. tfpal runs `init` with an empty plugin directory and `providers` by `terragrunt run --tf-forward-stdout --download-dir <temporary directory>`. `providers` is run with `--no-auto-init`, so that Terragrunt doesn't run `init` without the empty plugin directory
 4. tfpal writes `.terraform.lock.hcl` in the directory in the format of the detected tool: the header `terraform init` or `tofu init`, and the addresses of the registry of the tool. So the allow list must have the provider addresses of the tool Terragrunt runs
 
 tfpal removes the temporary download directory afterwards, so it doesn't use or change `.terragrunt-cache` in the directory.
+Terragrunt older than v1.0.0 doesn't copy a unit without `terraform { source }` to the download directory and runs the commands in the unit itself. Then `.terraform` is created in the unit as with Terraform, and tfpal removes `.terraform/plugin_path` in it.
 Because of this, Terragrunt downloads the modules and initializes the backend again in each run, which takes time.
 The providers given by `generate` blocks of `terragrunt.hcl` are listed, because Terragrunt generates the files before running the commands.
 
@@ -58,7 +60,8 @@ Terragrunt runs `init` without `-lockfile=readonly` automatically if it thinks t
 
 If a unit has `dependency` blocks, Terragrunt runs `init` and `output` in the units of the dependencies to read their outputs.
 tfpal doesn't run `init` with `--no-auto-init`, so that Terragrunt can do this.
-This `init` isn't restricted by tfpal: it uses `.terraform.lock.hcl` of the dependency, and installs providers which aren't in it.
+This `init` isn't restricted by tfpal: it uses `.terraform.lock.hcl` of the dependency, installs providers which aren't in it, and adds them to `.terraform.lock.hcl` of the dependency (or creates it).
+So `tfpal lock` in a unit can change `.terraform.lock.hcl` of its dependencies. Don't commit those changes: commit only `.terraform.lock.hcl` of the units you ran `tfpal lock` in.
 Terragrunt does the same in `terragrunt plan` of the unit, regardless of tfpal.
 So enable tfpal in the dependencies too, so that their `.terraform.lock.hcl` are generated from the allow list.
 `mock_outputs` doesn't avoid this, because Terragrunt still runs `output` in the dependency.

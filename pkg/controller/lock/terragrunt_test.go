@@ -233,6 +233,26 @@ func TestRun_terragrunt(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop
 		}
 	})
 
+	t.Run("removes .terraform/plugin_path in the directory with Terragrunt running in place", func(t *testing.T) {
+		t.Parallel()
+		// Terragrunt older than v1.0.0 runs the commands in the directory itself without terraform { source }.
+		dir := t.TempDir()
+		exec := &tgExecutor{t: t, version: "Terraform v1.17.3", handlers: map[string]func(*tgCall, int) (*command.Result, error){
+			"init": func(_ *tgCall, n int) (*command.Result, error) {
+				return initCreatingPluginPath(dir, []string{"-plugin-dir=x"}, n)
+			},
+			"providers": func(*tgCall, int) (*command.Result, error) {
+				return &command.Result{Stdout: providersOutput}, nil
+			},
+		}}
+		ctrl, tempDir := newController(t, exec)
+		results := ctrl.Run(t.Context(), tgParam(dir))
+		if !results[0].Updated || len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		assertCleaned(t, dir, tempDir)
+	})
+
 	t.Run("creates the lock file of OpenTofu", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -303,7 +323,7 @@ Providers required by state:
 				if results[0].Updated || len(results[0].Errors) != 1 {
 					t.Fatalf("unexpected result: %+v", results[0])
 				}
-				for _, s := range []string{"Terragrunt v0.73.0 or later is required", tt.version} {
+				for _, s := range []string{"Terragrunt v0.73.0 or later is required", "TG_EXPERIMENT=cli-redesign", tt.version} {
 					if !strings.Contains(results[0].Errors[0], s) {
 						t.Errorf("the error must contain %q: %s", s, results[0].Errors[0])
 					}

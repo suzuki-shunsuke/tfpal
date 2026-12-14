@@ -40,7 +40,8 @@ The backend is initialized, so the credentials of the backend are required.
 
 With --terraform-command terragrunt, tfpal runs these commands through 'terragrunt run'
 with a temporary download directory, and detects whether Terragrunt runs Terraform or OpenTofu
-by 'terragrunt run -- version'. Terragrunt v0.73.0 or later is required.
+by 'terragrunt run -- version'. Terragrunt v0.73.0 or later is required
+(v0.74.0 to v0.77.21 require TG_EXPERIMENT=cli-redesign).
 
 With --check, tfpal only checks .terraform.lock.hcl with tf-provider-allowlist-lock.yaml without running terraform.
 
