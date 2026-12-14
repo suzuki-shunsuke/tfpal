@@ -58,82 +58,52 @@
     {
       "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Darwin_all.tar.gz",
       "checksum": "626CB204A85E69F8863FC46379A741B6AC95316280A275A36C11003CA742A1AD",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Linux_arm64.tar.gz",
       "checksum": "C2186D626995175F51927D895E2A596DD2CF9DA3BE076349A39A20E7E0562B1B",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Linux_x86_64.tar.gz",
       "checksum": "73322553FCADDE34CB79B8F889D97F08065D9EB33D54AA99A14500FD3C3DEF02",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Windows_arm64.zip",
       "checksum": "4545798C0754F4FC313412F9A7D96E696CD3BB3187C5D0AB4D62BF9BABE06875",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Windows_x86_64.zip",
       "checksum": "1C0A7E20EDA1E5C03218FC115B4DA21044F1657281B1B459DC36FA2FD5B787B2",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/gruntwork-io/terragrunt/v1.2.4/terragrunt_darwin_amd64.tar.gz",
       "checksum": "215FFC5CFAF170560890B9AA71EFCF099840DB3995FF6F79219C2B1809A74CB7",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/gruntwork-io/terragrunt/v1.2.4/terragrunt_darwin_arm64.tar.gz",
       "checksum": "3ED59DD304D5F581419ABFB0130A2B872B50EEF7FE3E020C6FAF3E7E802957C8",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/gruntwork-io/terragrunt/v1.2.4/terragrunt_linux_amd64.tar.gz",
       "checksum": "A1DCD0977C1553F4F9DE047F51B9D48E45D618A9AA2505EF68AFD161DC744F5F",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/gruntwork-io/terragrunt/v1.2.4/terragrunt_linux_arm64.tar.gz",
       "checksum": "2EE4042EF579CD6DBE5DD2ADB8DD083C986165731C3D0F7E51BE4CDB2BAA0405",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/gruntwork-io/terragrunt/v1.2.4/terragrunt_windows_amd64.exe.tar.gz",
       "checksum": "20C0FED0A62F88053BF78C062DD02136E6FFDBF3D6393D0481632C1B9CA27EA5",
-      "algorithm": "sha256",
-      "verified": [
-        "checksum.cosign"
-      ]
+      "algorithm": "sha256"
     },
     {
       "id": "github_release/github.com/mvdan/gofumpt/v0.12.0/gofumpt_v0.12.0_darwin_amd64",
@@ -326,8 +296,8 @@
       "algorithm": "sha256"
     },
     {
-      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.603.0/registry.yaml",
-      "checksum": "9EBB2E02A3AC8B34C765C7EB839D9C69544B6405A77B6A4769888D99FA403BAF",
+      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.604.0/registry.yaml",
+      "checksum": "C627DCBA0439B88E67B31945638DB3CEEC5A5B4F8B9E9BE636DCC9F72824593F",
       "algorithm": "sha256"
     }
   ]

@@ -286,6 +286,19 @@ run_terragrunt() {
   rm -rf .terragrunt-cache
   echo "::endgroup::"
 
+  echo "::group::terragrunt ($tf): Terragrunt runs $tf under the unit, where a tool manager such as aqua finds its configuration"
+  mkdir -p "$dir/guard"
+  # The wrapper works only under the unit, like aqua with aqua.yaml in the repository.
+  # Compare the physical paths because the temporary directory can be a symbolic link (e.g. /var on macOS).
+  printf '#!/usr/bin/env bash\ncase "$(pwd -P)/" in\n  "%s/"*) exec "%s" "$@" ;;\nesac\necho "%s is run outside the unit: $(pwd -P)" >&2\nexit 1\n' \
+    "$(cd "$dir/unit" && pwd -P)" "$(command -v "$tf")" "$tf" > "$dir/guard/$tf"
+  chmod +x "$dir/guard/$tf"
+  rm .terraform.lock.hcl
+  TG_TF_PATH="$dir/guard/$tf" expect_exit 3 "$TFPAL" lock --terraform-command terragrunt "$central"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$want" || fail "the lock file must be the same as $tf"
+  echo "::endgroup::"
+
   echo "::group::terragrunt ($tf): lock fails with a provider which isn't allowed, restoring the lock file"
   write_root '    random = {
       source = "hashicorp/random"
