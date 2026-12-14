@@ -39,6 +39,7 @@ A wrong detection doesn't allow providers outside the allow list: `.terraform.lo
 ## The readonly init through Terragrunt
 
 Run `terragrunt run -- init -input=false -lockfile=readonly` after `tfpal lock`, instead of `terraform init -lockfile=readonly`.
+With Terragrunt older than v1.2.0, disable the Provider Cache Server for it (`TG_PROVIDER_CACHE=false`). See [Premises specific to Terragrunt](#premises-specific-to-terragrunt).
 Terragrunt copies `.terraform.lock.hcl` of the unit into its cache and back.
 
 If the unit has no `.terraform.lock.hcl`, put a lock file without providers before the readonly init and remove it afterwards:
@@ -72,5 +73,6 @@ So enable tfpal in the dependencies too, so that their `.terraform.lock.hcl` are
 In addition to [Security](security.md):
 
 - Protect `terragrunt.hcl` and the files it includes by review, like the workflow files. They can change what Terragrunt runs and what it copies. For example, a `generate` block can overwrite `.terraform.lock.hcl` in the cache, `exclude_from_copy` can keep `.terraform.lock.hcl` from being copied, `terraform_binary` changes the tool, and `extra_arguments` adds arguments to `init`
-- The Provider Cache Server of Terragrunt (`TG_PROVIDER_CACHE`) and the automatic provider cache of OpenTofu are fine, because `init -lockfile=readonly` checks the provider packages against the hashes in `.terraform.lock.hcl`
+- Disable the Provider Cache Server of Terragrunt (`TG_PROVIDER_CACHE=false`) for the readonly init unless Terragrunt is v1.2.0 or later. With the cache server, Terragrunt older than v1.2.0 ignores `-lockfile=readonly` and adds the required providers to `.terraform.lock.hcl` before running `init`, so providers which aren't allowed are installed. Terragrunt v1.0.0 to v1.1.x skip this only if `.terraform.lock.hcl` exists, which the lock file without providers above ensures. From v1.2.0, the readonly init checks the provider packages against the hashes in `.terraform.lock.hcl` with the cache server too. `tfpal lock` itself is safe with it, because the lock file is generated only from the allow list
+- The automatic provider cache of OpenTofu is fine, because `init -lockfile=readonly` checks the provider packages against the hashes in `.terraform.lock.hcl`
 - `terragrunt run --all` and stacks aren't supported. Run `tfpal lock` for each unit
