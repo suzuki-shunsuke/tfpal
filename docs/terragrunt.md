@@ -53,7 +53,8 @@ Otherwise, if the unit uses a module by `terraform { source = "..." }` and the m
 With the lock file without providers, the readonly init fails if any provider is required.
 A unit without providers has no `.terraform.lock.hcl` after `tfpal lock`, like a root module of Terraform.
 
-Run the other commands after the readonly init, such as `providers`, `plan`, and `apply`, with `--no-auto-init` or `TG_NO_AUTO_INIT=true`.
+Run the other commands after the readonly init, such as `providers`, `plan`, and `apply`, with `--no-auto-init`.
+Don't set `TG_NO_AUTO_INIT=true` for `tfpal lock` and the readonly init: `tfpal lock` fails with `dependency` blocks then, because Terragrunt can't initialize the dependencies to read their outputs.
 Terragrunt runs `init` without `-lockfile=readonly` automatically if it thinks the unit isn't initialized.
 
 ## dependency blocks

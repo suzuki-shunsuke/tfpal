@@ -321,6 +321,8 @@ run_terragrunt() {
   printf 'terraform {\n  backend "local" {\n    path = "%s"\n  }\n}\n\noutput "x" {\n  value = "y"\n}\n' "$dir/dependency/d.tfstate" > main.tf
   touch terragrunt.hcl
   terragrunt run -- apply -input=false -auto-approve
+  # Terragrunt has to initialize d in tfpal lock, as in a fresh checkout. The state is outside the cache.
+  rm -rf .terragrunt-cache
   cd "$dir/dependency/c"
   write_root
   printf 'variable "x" {\n  type = string\n}\n' > variables.tf
@@ -356,6 +358,23 @@ run_tf115() {
   assert_no_plugin_path
   cmp .terraform.lock.hcl "$WORK/terraform/root/.terraform.lock.hcl" || fail "the lock file must be the same as Terraform v1.17"
   expect_exit 0 env PATH="$WORK/tf115/bin:$PATH" terraform init -input=false -lockfile=readonly
+  echo "::endgroup::"
+
+  echo "::group::Terraform v1.15.6 through Terragrunt: lock takes the fallback path"
+  mkdir -p "$WORK/tf115/unit"
+  cd "$WORK/tf115/unit"
+  write_root '  }
+  backend "local" {
+    path = "terraform.tfstate"'
+  touch terragrunt.hcl
+  got=0
+  TG_TF_PATH="$WORK/tf115/bin/terraform" "$TFPAL" lock --terraform-command terragrunt "$central" 2> "$WORK/tf115-tg.log" || got=$?
+  cat "$WORK/tf115-tg.log" >&2
+  [ "$got" -eq 3 ] || fail "tfpal lock with Terraform v1.15.6 through Terragrunt exited with $got, want 3"
+  grep -q -- "-lockfile=readonly" "$WORK/tf115-tg.log" || fail "the fallback path must be taken with Terraform v1.15.6 through Terragrunt"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$WORK/terraform/root/.terraform.lock.hcl" || fail "the lock file must be the same as Terraform v1.17"
+  expect_exit 0 env TG_TF_PATH="$WORK/tf115/bin/terraform" terragrunt run -- init -input=false -lockfile=readonly
   echo "::endgroup::"
 }
 
