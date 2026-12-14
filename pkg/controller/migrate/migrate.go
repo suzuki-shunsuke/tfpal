@@ -260,7 +260,8 @@ func walk(root string) ([]string, []error) {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && (d.Name() == ".terraform" || d.Name() == ".git") {
+			// .terragrunt-cache has copies of the lock files made by Terragrunt.
+			if p != root && (d.Name() == ".terraform" || d.Name() == ".git" || d.Name() == ".terragrunt-cache") {
 				return filepath.SkipDir
 			}
 			return nil

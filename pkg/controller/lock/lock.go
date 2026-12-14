@@ -21,9 +21,13 @@ const LockHCL = ".terraform.lock.hcl"
 
 const filePermission = 0o644
 
+// TFCommandTerragrunt is the value of Param.TFCommand to run terraform or tofu through Terragrunt.
+const TFCommandTerragrunt = "terragrunt"
+
 // Param is the input of Run.
 type Param struct {
-	// TFCommand is terraform or tofu. It isn't used if Check is true.
+	// TFCommand is terraform, tofu, or terragrunt. It isn't used if Check is true.
+	// With terragrunt, whether Terragrunt runs Terraform or OpenTofu is detected in each directory.
 	TFCommand string
 	// Check only checks .terraform.lock.hcl without running terraform.
 	Check bool
@@ -185,6 +189,7 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 		lockFile: result.LockFile,
 		exists:   exists,
 		existing: existing,
+		tool:     param.TFCommand,
 	}
 	requirements, errs := lr.list(ctx)
 	if len(errs) > 0 {
@@ -201,7 +206,7 @@ func (c *Controller) update(ctx context.Context, param *Param, result *DirResult
 		result.Errors = append(result.Errors, errs...)
 		return
 	}
-	c.write(param, result, providers, current, exists)
+	c.write(param, result, lr.tool, providers, current, exists)
 }
 
 // parseExisting parses the existing lock file.
@@ -216,14 +221,15 @@ func (c *Controller) parseExisting(content, lockFile string) []*allowlist.Locked
 }
 
 // write writes .terraform.lock.hcl if it differs from the providers.
-func (c *Controller) write(param *Param, result *DirResult, providers []*allowlist.LockedHCLProvider, current string, exists bool) {
+// tool is terraform or tofu, which runs the configuration.
+func (c *Controller) write(param *Param, result *DirResult, tool string, providers []*allowlist.LockedHCLProvider, current string, exists bool) {
 	if len(providers) == 0 && !exists {
 		// Like terraform init, don't create a lock file without providers.
 		// An existing lock file is kept and rewritten like terraform init does.
 		c.Logger.Info("no provider is required, so " + result.LockFile + " isn't created")
 		return
 	}
-	content := allowlist.RenderLockHCL(param.TFCommand, providers)
+	content := allowlist.RenderLockHCL(tool, providers)
 	if exists && content == current {
 		c.Logger.Info(result.LockFile+" satisfies the provider allowlist", "allowlist_lock_file", param.LockName)
 		return

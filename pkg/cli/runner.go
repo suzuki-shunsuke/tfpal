@@ -82,8 +82,9 @@ type commonFlags struct {
 	output    string
 }
 
-func (cf *commonFlags) set(fs *pflag.FlagSet) {
-	fs.StringVar(&cf.tfCommand, "terraform-command", "terraform", "terraform or tofu")
+// set sets the flags. tfCommandUsage is the usage of --terraform-command.
+func (cf *commonFlags) set(fs *pflag.FlagSet, tfCommandUsage string) {
+	fs.StringVar(&cf.tfCommand, "terraform-command", "terraform", tfCommandUsage)
 	cobrautil.Envs(fs, "terraform-command", "TFPAL_TERRAFORM_COMMAND")
 	fs.StringVar(&cf.output, "output", outputText, "the output format (text or json). json outputs the result to stdout in JSON")
 	cobrautil.Envs(fs, "output", "TFPAL_OUTPUT")
@@ -96,6 +97,9 @@ func (cf *commonFlags) validateOutput() error {
 	return nil
 }
 
+const tfCommandUsage = "terraform or tofu"
+
+// validateTFCommand validates --terraform-command of generate and migrate, which don't support Terragrunt.
 func validateTFCommand(tfCommand string) error {
 	if tfCommand != "terraform" && tfCommand != "tofu" {
 		return fmt.Errorf("--terraform-command must be terraform or tofu, but got %s", tfCommand)

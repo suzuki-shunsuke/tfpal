@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -24,23 +25,110 @@ type lister struct {
 	// existing is the parsed providers of the existing .terraform.lock.hcl.
 	existing  []*allowlist.LockedHCLProvider
 	pluginDir string
+	// downloadDir is the temporary directory passed to Terragrunt's --download-dir.
+	// It is empty unless TFCommand is terragrunt.
+	downloadDir string
+	// tool is the command which runs the configuration: terraform or tofu.
+	// It is TFCommand unless TFCommand is terragrunt, in which case it is detected.
+	tool string
 	// moved is true if the lock file is moved aside.
 	moved bool
 	// title describes the errors returned by list.
 	title string
 }
 
-func (lr *lister) exec(ctx context.Context, args ...string) (*command.Result, error) {
+func (lr *lister) terragrunt() bool {
+	return lr.param.TFCommand == TFCommandTerragrunt
+}
+
+// exec runs a command of terraform or tofu.
+// With Terragrunt, it runs the command through `terragrunt run` in the temporary download directory.
+// noAutoInit disables Terragrunt's auto-init, which would install providers without restriction.
+// It isn't set for init, so that Terragrunt initializes the units of dependency blocks to read their outputs.
+func (lr *lister) exec(ctx context.Context, noAutoInit bool, args ...string) (*command.Result, error) {
+	if lr.terragrunt() {
+		tgArgs := []string{"run", "--tf-forward-stdout", "--download-dir", lr.downloadDir}
+		if noAutoInit {
+			tgArgs = append(tgArgs, "--no-auto-init")
+		}
+		args = append(append(tgArgs, "--"), args...)
+	}
 	return lr.ctrl.Executor.Exec(ctx, lr.param.TFCommand, &command.Param{ //nolint:wrapcheck
 		Dir:  lr.dir,
 		Args: args,
 	})
 }
 
+// detectTool detects whether Terragrunt runs Terraform or OpenTofu in the directory from the output of `version`.
+// The tool decides the provider addresses and the header of the lock file.
+// A wrong detection doesn't allow providers outside the allowlist: the lock file is generated only from the allowlist,
+// and `init -lockfile=readonly` verifies the hashes.
+func (lr *lister) detectTool(ctx context.Context) error {
+	result, err := lr.exec(ctx, true, "version")
+	if err != nil {
+		return err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
+	switch {
+	case result.ExitCode != 0:
+	case strings.HasPrefix(line, "Terraform v"):
+		lr.tool = "terraform"
+		return nil
+	case strings.HasPrefix(line, "OpenTofu v"):
+		lr.tool = "tofu"
+		return nil
+	}
+	return fmt.Errorf("failed to detect whether Terragrunt runs Terraform or OpenTofu from the output of 'terragrunt run -- version'. 'terragrunt run' is required: Terragrunt v0.73.0 or later is required, and v0.74.0 to v0.77.21 require TG_EXPERIMENT=cli-redesign.\nterragrunt output:\n%s", result.Output())
+}
+
 // removePluginPath removes .terraform/plugin_path so that the following init doesn't use the empty plugin directory.
+// With Terragrunt, .terraform is usually in the temporary download directory,
+// but Terragrunt older than v1.0.0 runs the commands in the directory itself if terraform { source } isn't set.
 func (lr *lister) removePluginPath() error {
+	if lr.terragrunt() {
+		if err := lr.removePluginPathInDownloadDir(); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(filepath.Join(lr.dir, ".terraform", "plugin_path")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove .terraform/plugin_path: %w", err)
+	}
+	return nil
+}
+
+func (lr *lister) removePluginPathInDownloadDir() error {
+	if lr.downloadDir == "" {
+		return nil
+	}
+	root, err := os.OpenRoot(lr.downloadDir)
+	if err != nil {
+		return fmt.Errorf("open the temporary download directory: %w", err)
+	}
+	defer root.Close()
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() != "plugin_path" || path.Base(path.Dir(p)) != ".terraform" {
+			return nil
+		}
+		return root.Remove(p)
+	})
+	if err != nil {
+		return fmt.Errorf("remove .terraform/plugin_path in the temporary download directory: %w", err)
+	}
+	return nil
+}
+
+// resetLockFile removes the lock file written by tfpal during the listing.
+// With Terragrunt, it writes the lock file without providers instead,
+// because Terragrunt would otherwise use .terraform.lock.hcl of the module given by terraform { source }.
+func (lr *lister) resetLockFile() error {
+	if !lr.terragrunt() {
+		return lr.removeLockFile()
+	}
+	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.tool, nil)), filePermission); err != nil { //nolint:gosec // G306: see Controller.write
+		return fmt.Errorf("write %s: %w", lr.lockFile, err)
 	}
 	return nil
 }
@@ -65,7 +153,14 @@ func (lr *lister) cleanup() []string {
 	if err := lr.removePluginPath(); err != nil {
 		errs = append(errs, err.Error())
 	}
-	// Remove the lock file written by the fallback of Terraform v1.15.
+	errs = append(errs, lr.restoreLockFile()...)
+	return append(errs, lr.removeTempDirs()...)
+}
+
+// restoreLockFile restores the lock file moved aside.
+func (lr *lister) restoreLockFile() []string {
+	var errs []string
+	// Remove the lock file written by the fallback of Terraform v1.15, or the lock file without providers written for Terragrunt.
 	// If the original lock file isn't moved aside, the path is still the original, so it must not be removed.
 	if !lr.exists || lr.moved {
 		if err := lr.removeLockFile(); err != nil {
@@ -77,9 +172,19 @@ func (lr *lister) cleanup() []string {
 			errs = append(errs, fmt.Sprintf("restore %s: %s", lr.lockFile, err))
 		}
 	}
+	return errs
+}
+
+func (lr *lister) removeTempDirs() []string {
+	var errs []string
 	if lr.pluginDir != "" {
 		if err := os.RemoveAll(lr.pluginDir); err != nil {
 			errs = append(errs, "remove the temporary plugin directory: "+err.Error())
+		}
+	}
+	if lr.downloadDir != "" {
+		if err := os.RemoveAll(lr.downloadDir); err != nil {
+			errs = append(errs, "remove the temporary download directory: "+err.Error())
 		}
 	}
 	return errs
@@ -94,6 +199,11 @@ func (lr *lister) cleanup() []string {
 // The lock file is moved aside during this because `providers` fails if the locked providers aren't installed.
 // If `providers` fails with Terraform, which happens with some versions of Terraform such as v1.15.6,
 // it initializes the backend with the allowed providers and runs `providers` again.
+//
+// With Terragrunt, the commands are run through `terragrunt run` with a temporary download directory,
+// so that the cache of Terragrunt in the directory isn't used and changed.
+// A lock file without providers is put in the directory during the listing,
+// because Terragrunt would otherwise use .terraform.lock.hcl of the module given by terraform { source }.
 func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requirement, errs []string) {
 	defer func() {
 		errs = append(errs, lr.cleanup()...)
@@ -101,26 +211,10 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 			requirements = nil
 		}
 	}()
-	// A backup left by a killed tfpal may be the only copy of the lock file.
-	if _, err := os.Lstat(lr.backupFile()); err == nil {
-		return nil, []string{lr.backupFile() + " exists. It may be left by tfpal killed while listing providers. Restore it to " + lr.lockFile + " or remove it"}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, []string{fmt.Sprintf("check %s: %s", lr.backupFile(), err)}
+	if errs := lr.prepare(ctx); len(errs) > 0 {
+		return nil, errs
 	}
-	pluginDir, err := os.MkdirTemp(lr.ctrl.TempDir, "tfpal-empty-plugin-dir-")
-	if err != nil {
-		return nil, []string{"create a temporary plugin directory: " + err.Error()}
-	}
-	lr.pluginDir = pluginDir
-	if lr.exists {
-		// The lock file is renamed instead of being removed and written again,
-		// so that a symbolic link and the file mode are kept.
-		if err := os.Rename(lr.lockFile, lr.backupFile()); err != nil {
-			return nil, []string{fmt.Sprintf("move %s aside: %s", lr.lockFile, err)}
-		}
-		lr.moved = true
-	}
-	initResult, err := lr.exec(ctx, "init", "-input=false", "-plugin-dir="+pluginDir)
+	initResult, err := lr.exec(ctx, false, "init", "-input=false", "-plugin-dir="+lr.pluginDir)
 	if err != nil {
 		return nil, []string{err.Error()}
 	}
@@ -129,20 +223,65 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 		return nil, errs
 	}
 	requirements = allowlist.ParseProviders(result.Stdout)
-	if lr.param.TFCommand == "tofu" {
+	if lr.tool == "tofu" {
 		requirements = allowlist.NormalizeForOpenTofu(requirements, lr.param.Getenv("OPENTOFU_STATEFILE_PROVIDER_ADDRESS_TRANSLATION") == "0")
 	}
 	return requirements, nil
 }
 
+// prepareTerragrunt creates the temporary download directory and detects the tool.
+func (lr *lister) prepareTerragrunt(ctx context.Context) error {
+	downloadDir, err := os.MkdirTemp(lr.ctrl.TempDir, "tfpal-terragrunt-download-dir-")
+	if err != nil {
+		return fmt.Errorf("create a temporary download directory: %w", err)
+	}
+	lr.downloadDir = downloadDir
+	return lr.detectTool(ctx)
+}
+
+// prepare creates the temporary directories, detects the tool with Terragrunt, and moves the lock file aside.
+// The caller must call cleanup whatever the result is.
+func (lr *lister) prepare(ctx context.Context) []string {
+	// A backup left by a killed tfpal may be the only copy of the lock file.
+	if _, err := os.Lstat(lr.backupFile()); err == nil {
+		return []string{lr.backupFile() + " exists. It may be left by tfpal killed while listing providers. Restore it to " + lr.lockFile + " or remove it"}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return []string{fmt.Sprintf("check %s: %s", lr.backupFile(), err)}
+	}
+	pluginDir, err := os.MkdirTemp(lr.ctrl.TempDir, "tfpal-empty-plugin-dir-")
+	if err != nil {
+		return []string{"create a temporary plugin directory: " + err.Error()}
+	}
+	lr.pluginDir = pluginDir
+	if lr.terragrunt() {
+		if err := lr.prepareTerragrunt(ctx); err != nil {
+			return []string{err.Error()}
+		}
+	}
+	if lr.exists {
+		// The lock file is renamed instead of being removed and written again,
+		// so that a symbolic link and the file mode are kept.
+		if err := os.Rename(lr.lockFile, lr.backupFile()); err != nil {
+			return []string{fmt.Sprintf("move %s aside: %s", lr.lockFile, err)}
+		}
+		lr.moved = true
+	}
+	if lr.terragrunt() {
+		if err := lr.resetLockFile(); err != nil {
+			return []string{err.Error()}
+		}
+	}
+	return nil
+}
+
 // providers runs `providers`.
 // If it fails with Terraform, it initializes the backend with the allowed providers and runs `providers` again.
 func (lr *lister) providers(ctx context.Context, initOutput string) (*command.Result, []string) {
-	result, err := lr.exec(ctx, "providers")
+	result, err := lr.exec(ctx, true, "providers")
 	if err != nil {
 		return nil, []string{err.Error()}
 	}
-	if result.ExitCode != 0 && lr.param.TFCommand == "terraform" {
+	if result.ExitCode != 0 && lr.tool == "terraform" {
 		if err := lr.removePluginPath(); err != nil {
 			return nil, []string{err.Error()}
 		}
@@ -151,7 +290,7 @@ func (lr *lister) providers(ctx context.Context, initOutput string) (*command.Re
 			return nil, errs
 		}
 		initOutput += output
-		result, err = lr.exec(ctx, "providers")
+		result, err = lr.exec(ctx, true, "providers")
 		if err != nil {
 			return nil, []string{err.Error()}
 		}
@@ -173,7 +312,7 @@ func (lr *lister) providers(ctx context.Context, initOutput string) (*command.Re
 // but they aren't run. The init fails then, which is expected.
 // It returns the output of the init commands.
 func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, []string) {
-	jsonResult, err := lr.exec(ctx, "init", "-input=false", "-json", "-plugin-dir="+lr.pluginDir)
+	jsonResult, err := lr.exec(ctx, false, "init", "-input=false", "-json", "-plugin-dir="+lr.pluginDir)
 	if err != nil {
 		return "", []string{err.Error()}
 	}
@@ -185,12 +324,12 @@ func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, 
 		lr.title = allowlistErrorTitle(lr.dir, lr.param.LockName)
 		return "", errs
 	}
-	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.param.TFCommand, providers)), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
+	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.tool, providers)), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
 		return "", []string{fmt.Sprintf("write %s: %s", lr.lockFile, err)}
 	}
-	result, err := lr.exec(ctx, "init", "-input=false", "-lockfile=readonly")
+	result, err := lr.exec(ctx, false, "init", "-input=false", "-lockfile=readonly")
 	// `providers` fails if the locked providers aren't installed.
-	if rmErr := lr.removeLockFile(); rmErr != nil {
+	if rmErr := lr.resetLockFile(); rmErr != nil {
 		return "", []string{rmErr.Error()}
 	}
 	if err != nil {

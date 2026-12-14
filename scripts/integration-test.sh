@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration test of tfpal with Terraform and OpenTofu against the real registries.
+# Integration test of tfpal with Terraform, OpenTofu, and Terragrunt against the real registries.
 #
 # Usage: bash scripts/integration-test.sh
 #
@@ -7,7 +7,7 @@
 #   TFPAL: the tfpal command (default: tfpal)
 #   TF115: the path to Terraform v1.15.6 (default: installed by aqua with testdata/tf115/aqua.yaml)
 #
-# terraform and tofu must be in PATH.
+# terraform, tofu, and terragrunt must be in PATH.
 
 set -euo pipefail
 
@@ -251,6 +251,90 @@ EOF
   echo "::endgroup::"
 }
 
+assert_no_terragrunt_cache() {
+  if [ -e .terragrunt-cache ] || [ -e .terraform ]; then
+    fail "tfpal lock must not use .terragrunt-cache and .terraform in $PWD"
+  fi
+}
+
+# tg_readonly_init runs the readonly init through Terragrunt as tfaction does.
+tg_readonly_init() {
+  terragrunt run -- init -input=false -lockfile=readonly
+}
+
+# run_terragrunt <terraform command>
+# It uses the allowlist lock file and the lock file created by run_suite.
+run_terragrunt() {
+  local tf=$1
+  local dir="$WORK/terragrunt-$tf"
+  local central="$WORK/$tf/central/tf-provider-allowlist-lock.yaml"
+  local want="$WORK/$tf/root/.terraform.lock.hcl"
+  export TG_TF_PATH=$tf
+  echo "::group::terragrunt ($tf): lock"
+  mkdir -p "$dir/unit"
+  cd "$dir/unit"
+  write_root
+  touch terragrunt.hcl
+  expect_exit 3 "$TFPAL" lock --terraform-command terragrunt "$central"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$want" || fail "the lock file must be the same as $tf"
+  expect_exit 0 "$TFPAL" lock --terraform-command terragrunt "$central"
+  expect_exit 0 "$TFPAL" lock --terraform-command terragrunt --check "$central"
+  expect_exit 0 tg_readonly_init
+  # A cache made by Terragrunt doesn't affect tfpal.
+  expect_exit 0 "$TFPAL" lock --terraform-command terragrunt "$central"
+  rm -rf .terragrunt-cache
+  echo "::endgroup::"
+
+  echo "::group::terragrunt ($tf): lock fails with a provider which isn't allowed, restoring the lock file"
+  write_root '    random = {
+      source = "hashicorp/random"
+    }'
+  expect_exit 1 "$TFPAL" lock --terraform-command terragrunt "$central"
+  cmp .terraform.lock.hcl "$want" || fail "the lock file must be restored"
+  assert_no_terragrunt_cache
+  expect_fail tg_readonly_init
+  rm -rf .terragrunt-cache
+  write_root
+  echo "::endgroup::"
+
+  echo "::group::terragrunt ($tf): the lock file of the module given by terraform { source } isn't used"
+  mkdir -p "$dir/source/module" "$dir/source/unit"
+  cd "$dir/source/module"
+  write_root
+  # A lock file which tfpal doesn't check.
+  sed -E 's/"(h1|zh):[^"]*"/"\1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="/' "$want" > .terraform.lock.hcl
+  cd "$dir/source/unit"
+  printf 'terraform {\n  source = "../module"\n}\n' > terragrunt.hcl
+  # Without .terraform.lock.hcl in the unit, the readonly init uses the lock file of the module.
+  expect_fail tg_readonly_init
+  rm -rf .terragrunt-cache .terraform.lock.hcl
+  expect_exit 3 "$TFPAL" lock --terraform-command terragrunt "$central"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$want" || fail "the lock file must be generated from the allowlist"
+  expect_exit 0 tg_readonly_init
+  echo "::endgroup::"
+
+  echo "::group::terragrunt ($tf): Terragrunt initializes the units of dependency blocks"
+  mkdir -p "$dir/dependency/d" "$dir/dependency/c"
+  cd "$dir/dependency/d"
+  printf 'terraform {\n  backend "local" {\n    path = "%s"\n  }\n}\n\noutput "x" {\n  value = "y"\n}\n' "$dir/dependency/d.tfstate" > main.tf
+  touch terragrunt.hcl
+  terragrunt run -- apply -input=false -auto-approve
+  # Terragrunt has to initialize d in tfpal lock, as in a fresh checkout. The state is outside the cache.
+  rm -rf .terragrunt-cache
+  cd "$dir/dependency/c"
+  write_root
+  printf 'variable "x" {\n  type = string\n}\n' > variables.tf
+  printf 'dependency "d" {\n  config_path = "../d"\n}\n\ninputs = {\n  x = dependency.d.outputs.x\n}\n' > terragrunt.hcl
+  expect_exit 3 "$TFPAL" lock --terraform-command terragrunt "$central"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$want" || fail "the lock file must have only the providers of the unit"
+  expect_exit 0 tg_readonly_init
+  echo "::endgroup::"
+  unset TG_TF_PATH
+}
+
 run_tf115() {
   echo "::group::Terraform v1.15.6: lock takes the fallback path"
   local tf115=${TF115:-}
@@ -275,6 +359,23 @@ run_tf115() {
   cmp .terraform.lock.hcl "$WORK/terraform/root/.terraform.lock.hcl" || fail "the lock file must be the same as Terraform v1.17"
   expect_exit 0 env PATH="$WORK/tf115/bin:$PATH" terraform init -input=false -lockfile=readonly
   echo "::endgroup::"
+
+  echo "::group::Terraform v1.15.6 through Terragrunt: lock takes the fallback path"
+  mkdir -p "$WORK/tf115/unit"
+  cd "$WORK/tf115/unit"
+  write_root '  }
+  backend "local" {
+    path = "terraform.tfstate"'
+  touch terragrunt.hcl
+  got=0
+  TG_TF_PATH="$WORK/tf115/bin/terraform" "$TFPAL" lock --terraform-command terragrunt "$central" 2> "$WORK/tf115-tg.log" || got=$?
+  cat "$WORK/tf115-tg.log" >&2
+  [ "$got" -eq 3 ] || fail "tfpal lock with Terraform v1.15.6 through Terragrunt exited with $got, want 3"
+  grep -q -- "-lockfile=readonly" "$WORK/tf115-tg.log" || fail "the fallback path must be taken with Terraform v1.15.6 through Terragrunt"
+  assert_no_terragrunt_cache
+  cmp .terraform.lock.hcl "$WORK/terraform/root/.terraform.lock.hcl" || fail "the lock file must be the same as Terraform v1.17"
+  expect_exit 0 env TG_TF_PATH="$WORK/tf115/bin/terraform" terragrunt run -- init -input=false -lockfile=readonly
+  echo "::endgroup::"
 }
 
 "$TFPAL" version
@@ -282,5 +383,8 @@ terraform version
 tofu version
 run_suite terraform registry.terraform.io
 run_suite tofu registry.opentofu.org
+terragrunt --version
+run_terragrunt terraform
+run_terragrunt tofu
 run_tf115
 echo "The integration test passed"

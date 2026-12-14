@@ -58,7 +58,7 @@ type Command struct {
 
 // Exec executes a command.
 func (c *Command) Exec(ctx context.Context, name string, param *Param) (*Result, error) {
-	// name is terraform or tofu, validated by the caller.
+	// name is terraform, tofu, or terragrunt, validated by the caller.
 	cmd := exec.CommandContext(ctx, name, param.Args...) //nolint:gosec
 	cmd.Dir = param.Dir
 	var stdout, stderr bytes.Buffer

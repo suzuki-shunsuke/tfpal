@@ -32,6 +32,8 @@ Whatever the result is, including SIGINT and SIGTERM, tfpal restores `.terraform
 A symbolic link to a file is kept, and the file at the end of the link is updated.
 If no file exists at the end of the link, tfpal fails in the directory without running terraform and changes nothing, with or without `--check`: fix the symbolic link, or remove it and run `tfpal lock` again.
 
+With `--terraform-command terragrunt`, tfpal runs these commands through `terragrunt run`. See [Terragrunt](terragrunt.md).
+
 To pass arguments to the `init` commands run by tfpal, use the environment variable `TF_CLI_ARGS_init` of Terraform, e.g. `-backend-config`. Don't pass `-upgrade` and `-lockfile`.
 `TF_CLI_ARGS_init=-backend=false` works only for configurations without a backend block, such as reusable modules: with a backend block, `terraform providers` fails.
 
