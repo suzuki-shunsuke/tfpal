@@ -130,6 +130,8 @@ func TestRun(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,gocyclo
 			"c": lockHCL(block(github, "6.13.0", "h1:6.13.0-linux_amd64", "zh:a")),
 			// skipped
 			"c/.terraform/x": lockHCL(block(null, "9.9.9", "h1:x")),
+			// a copy made by Terragrunt
+			"c/.terragrunt-cache/x/y": lockHCL(block(null, "9.9.8", "h1:y")),
 		})
 		exec := &commandtest.FakeTF{ZH: sameZH}
 		result := run(t, t.Context(), exec, e.param)

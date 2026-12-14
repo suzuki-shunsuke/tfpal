@@ -60,7 +60,7 @@ Exit codes:
 		},
 	}
 	fs := cmd.Flags()
-	cf.set(fs)
+	cf.set(fs, tfCommandUsage)
 	fs.StringVar(&allowlistFile, "allowlist-file", "tf-provider-allowlist.yaml", "the path to tf-provider-allowlist.yaml")
 	cobrautil.Envs(fs, "allowlist-file", "TFPAL_ALLOWLIST_FILE")
 	fs.StringVar(&lockFile, "lock-file", "tf-provider-allowlist-lock.yaml", "the path to tf-provider-allowlist-lock.yaml, which is generated")

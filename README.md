@@ -48,6 +48,7 @@ tfpal docs show lock # One document
 - [GitHub Actions](docs/github_actions.md) - workflows of the central repository, pull requests, and apply and drift detection.
 - [Introduce into an existing monorepo](docs/monorepo.md) - enabling tfpal for all root modules at once.
 - [Reusable modules](docs/reusable_modules.md) - root modules of `terraform test`.
+- [Terragrunt](docs/terragrunt.md) - `tfpal lock` for Terragrunt units.
 - [Differences from tfprovidercheck](docs/tfprovidercheck.md)
 
 ## LICENSE

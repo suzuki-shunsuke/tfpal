@@ -17,7 +17,7 @@ tfpal json-schema
 
 Common flags of `generate`, `lock`, and `migrate`:
 
-- `--terraform-command` (`TFPAL_TERRAFORM_COMMAND`): `terraform` (default) or `tofu`. `tfpal lock --check` doesn't use it
+- `--terraform-command` (`TFPAL_TERRAFORM_COMMAND`): `terraform` (default) or `tofu`. `tfpal lock` also accepts `terragrunt` (see [Terragrunt](terragrunt.md)). `tfpal lock --check` doesn't use it
 - `--output` (`TFPAL_OUTPUT`): `text` (default) or `json`. `json` outputs the result to stdout as JSON
 - `--log-level` (`TFPAL_LOG_LEVEL`): the log level
 

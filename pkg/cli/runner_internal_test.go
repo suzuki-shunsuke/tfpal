@@ -215,8 +215,8 @@ func TestLock(t *testing.T) { //nolint:funlen,gocognit,cyclop
 		dir := t.TempDir()
 		lockYAML := filepath.Join(dir, "central.yaml")
 		writeFile(t, lockYAML, centralLock)
-		_, stderr, err := runCommand(t, &testEnv{}, "lock", "--terraform-command", "terragrunt", lockYAML, dir)
-		if exitCode(err) != 1 || !strings.Contains(stderr, "--terraform-command must be terraform or tofu") {
+		_, stderr, err := runCommand(t, &testEnv{}, "lock", "--terraform-command", "terraform-ls", lockYAML, dir)
+		if exitCode(err) != 1 || !strings.Contains(stderr, "--terraform-command must be terraform, tofu, or terragrunt") {
 			t.Fatalf("unexpected result: %v %s", err, stderr)
 		}
 	})

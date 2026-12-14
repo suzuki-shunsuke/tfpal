@@ -38,9 +38,14 @@ by running 'terraform init' with an empty plugin directory and 'terraform provid
 selects the allowed versions, and updates .terraform.lock.hcl.
 The backend is initialized, so the credentials of the backend are required.
 
+With --terraform-command terragrunt, tfpal runs these commands through 'terragrunt run'
+with a temporary download directory, and detects whether Terragrunt runs Terraform or OpenTofu
+by 'terragrunt run -- version'. Terragrunt v0.73.0 or later is required.
+
 With --check, tfpal only checks .terraform.lock.hcl with tf-provider-allowlist-lock.yaml without running terraform.
 
 Run 'terraform init -lockfile=readonly' after this command.
+With Terragrunt, run 'terragrunt run -- init -lockfile=readonly' instead (see 'tfpal docs show terragrunt').
 Don't run it if this command exits with 1.
 
 Exit codes:
@@ -68,7 +73,7 @@ Exit codes:
 		},
 	}
 	fs := cmd.Flags()
-	cf.set(fs)
+	cf.set(fs, "terraform, tofu, or terragrunt")
 	fs.BoolVar(&check, "check", false, "only check .terraform.lock.hcl without running terraform")
 	return cmd
 }
@@ -78,7 +83,7 @@ func lockParam(args []string, cf *commonFlags, check bool, logger *slogutil.Logg
 		return nil, errors.New("the path to tf-provider-allowlist-lock.yaml is required: tfpal lock [--check] <allowlist-lock-file> [dir ...]")
 	}
 	if !check {
-		if err := validateTFCommand(cf.tfCommand); err != nil {
+		if err := validateLockTFCommand(cf.tfCommand); err != nil {
 			return nil, err
 		}
 	}
@@ -113,6 +118,13 @@ func lockParam(args []string, cf *commonFlags, check bool, logger *slogutil.Logg
 		Dirs:      dirs,
 		Getenv:    env.Getenv,
 	}, nil
+}
+
+func validateLockTFCommand(tfCommand string) error {
+	if tfCommand != "terraform" && tfCommand != "tofu" && tfCommand != lock.TFCommandTerragrunt {
+		return fmt.Errorf("--terraform-command must be terraform, tofu, or terragrunt, but got %s", tfCommand)
+	}
+	return nil
 }
 
 func runLock(ctx context.Context, args []string, cf *commonFlags, check bool, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env, executor command.Executor) *lockResult {
