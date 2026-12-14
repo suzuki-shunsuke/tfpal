@@ -191,8 +191,9 @@ func (lr *lister) removeTempDirs() []string {
 		}
 	}
 	if lr.cacheDirCreated {
+		// Something else may be put in it during the run. It doesn't affect the result, so it is kept.
 		if err := os.Remove(lr.cacheDir()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Sprintf("remove %s: %s", lr.cacheDir(), err))
+			lr.ctrl.Logger.Warn("keep .terragrunt-cache created by tfpal because it can't be removed", "dir", lr.cacheDir(), "error", err)
 		}
 	}
 	return errs
@@ -240,13 +241,10 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 // prepareTerragrunt creates the temporary download directory and detects the tool.
 func (lr *lister) prepareTerragrunt(ctx context.Context) error {
 	cacheDir := lr.cacheDir()
-	if _, err := os.Lstat(cacheDir); errors.Is(err, fs.ErrNotExist) {
-		if err := os.Mkdir(cacheDir, 0o755); err != nil { //nolint:mnd
-			return fmt.Errorf("create %s: %w", cacheDir, err)
-		}
+	if err := os.Mkdir(cacheDir, 0o755); err == nil { //nolint:mnd
 		lr.cacheDirCreated = true
-	} else if err != nil {
-		return fmt.Errorf("check %s: %w", cacheDir, err)
+	} else if !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("create %s: %w", cacheDir, err)
 	}
 	downloadDir, err := os.MkdirTemp(cacheDir, "tfpal-")
 	if err != nil {
