@@ -1,6 +1,7 @@
 package lock_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1070,6 +1071,7 @@ provider "registry.terraform.io/hashicorp/random" {
 		exclude     []string
 		want        map[string]string
 		wantUpdated bool
+		wantWarning bool
 	}{
 		{
 			name:        "include updates only the matching providers",
@@ -1114,6 +1116,7 @@ provider "registry.terraform.io/hashicorp/random" {
 			exclude:     []string{"hashicorp/null"},
 			want:        map[string]string{nullAddr: "3.3.0", randomAddr: "3.7.0"},
 			wantUpdated: true,
+			wantWarning: true,
 		},
 	}
 	for _, tt := range tests {
@@ -1122,6 +1125,8 @@ provider "registry.terraform.io/hashicorp/random" {
 			dir := t.TempDir()
 			writeLock(t, dir, tt.current)
 			ctrl, tempDir := newController(t, executor(t))
+			logs := &bytes.Buffer{}
+			ctrl.Logger = slog.New(slog.NewTextHandler(logs, nil))
 			param := newParam(dir)
 			param.Lock = centralLock()
 			param.Upgrade = true
@@ -1137,6 +1142,9 @@ provider "registry.terraform.io/hashicorp/random" {
 			got, _ := readLock(t, dir)
 			if diff := cmp.Diff(tt.want, versions(t, got)); diff != "" {
 				t.Fatal(diff)
+			}
+			if warned := strings.Contains(logs.String(), "can't be parsed"); warned != tt.wantWarning {
+				t.Fatalf("the warning about the lock file which can't be parsed: got %t, want %t: %s", warned, tt.wantWarning, logs.String())
 			}
 			assertCleaned(t, dir, tempDir)
 		})

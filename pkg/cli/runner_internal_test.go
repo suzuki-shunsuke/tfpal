@@ -303,7 +303,7 @@ func TestUpdate(t *testing.T) { //nolint:funlen,cyclop
 	t.Run("requires the path to the lock YAML", func(t *testing.T) {
 		t.Parallel()
 		_, stderr, err := runCommand(t, &testEnv{}, "update")
-		if exitCode(err) != 1 || !strings.Contains(stderr, "is required: tfpal update <allowlist-lock-file> [dir ...]") {
+		if exitCode(err) != 1 || !strings.Contains(stderr, "is required: tfpal update [--include <pattern>]... [--exclude <pattern>]... <allowlist-lock-file> [dir ...]") {
 			t.Fatalf("unexpected result: %v %s", err, stderr)
 		}
 	})
