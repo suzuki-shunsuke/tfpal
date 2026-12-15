@@ -44,11 +44,23 @@ func (lr *lister) terragrunt() bool {
 	return lr.param.TFCommand == TFCommandTerragrunt
 }
 
-// exec runs a command of terraform or tofu.
+// exec runs a command of terraform or tofu, writing the output to stderr.
 // With Terragrunt, it runs the command through `terragrunt run` in the temporary download directory.
 // noAutoInit disables Terragrunt's auto-init, which would install providers without restriction.
 // It isn't set for init, so that Terragrunt initializes the units of dependency blocks to read their outputs.
 func (lr *lister) exec(ctx context.Context, noAutoInit bool, args ...string) (*command.Result, error) {
+	return lr.run(ctx, noAutoInit, false, args...)
+}
+
+// execQuiet runs a command like exec, but doesn't write the output unless the debug level is enabled.
+// It is used for init run to list providers, whose output usually has errors which are expected,
+// such as the failure to install providers from the empty plugin directory.
+// The output is reported in the errors if listing fails.
+func (lr *lister) execQuiet(ctx context.Context, args ...string) (*command.Result, error) {
+	return lr.run(ctx, false, true, args...)
+}
+
+func (lr *lister) run(ctx context.Context, noAutoInit, quiet bool, args ...string) (*command.Result, error) {
 	if lr.terragrunt() {
 		tgArgs := []string{"run", "--tf-forward-stdout", "--download-dir", lr.downloadDir}
 		if noAutoInit {
@@ -57,8 +69,9 @@ func (lr *lister) exec(ctx context.Context, noAutoInit bool, args ...string) (*c
 		args = append(append(tgArgs, "--"), args...)
 	}
 	return lr.ctrl.Executor.Exec(ctx, lr.param.TFCommand, &command.Param{ //nolint:wrapcheck
-		Dir:  lr.dir,
-		Args: args,
+		Dir:   lr.dir,
+		Args:  args,
+		Quiet: quiet,
 	})
 }
 
@@ -223,7 +236,7 @@ func (lr *lister) list(ctx context.Context) (requirements []*allowlist.Requireme
 	if errs := lr.prepare(ctx); len(errs) > 0 {
 		return nil, errs
 	}
-	initResult, err := lr.exec(ctx, false, "init", "-input=false", "-plugin-dir="+lr.pluginDir)
+	initResult, err := lr.execQuiet(ctx, "init", "-input=false", "-plugin-dir="+lr.pluginDir)
 	if err != nil {
 		return nil, []string{err.Error()}
 	}
@@ -341,7 +354,7 @@ func (lr *lister) providers(ctx context.Context, initOutput string) (*command.Re
 // but they aren't run. The init fails then, which is expected.
 // It returns the output of the init commands.
 func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, []string) {
-	jsonResult, err := lr.exec(ctx, false, "init", "-input=false", "-json", "-plugin-dir="+lr.pluginDir)
+	jsonResult, err := lr.execQuiet(ctx, "init", "-input=false", "-json", "-plugin-dir="+lr.pluginDir)
 	if err != nil {
 		return "", []string{err.Error()}
 	}
@@ -356,7 +369,7 @@ func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, 
 	if err := os.WriteFile(lr.lockFile, []byte(allowlist.RenderLockHCL(lr.tool, providers)), filePermission); err != nil { //nolint:gosec // G306: the lock file is committed and has no secret, so it is readable like the other files
 		return "", []string{fmt.Sprintf("write %s: %s", lr.lockFile, err)}
 	}
-	result, err := lr.exec(ctx, false, "init", "-input=false", "-lockfile=readonly")
+	result, err := lr.execQuiet(ctx, "init", "-input=false", "-lockfile=readonly")
 	// `providers` fails if the locked providers aren't installed.
 	if rmErr := lr.resetLockFile(); rmErr != nil {
 		return "", []string{rmErr.Error()}

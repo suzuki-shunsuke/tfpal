@@ -116,7 +116,15 @@ EOF
   expect_exit 3 "$TFPAL" lock "$central"
   assert_no_plugin_path
   grep -q 'version     = "3.2.4"' .terraform.lock.hcl || fail "the latest allowed version must be selected"
-  expect_exit 0 "$TFPAL" lock "$central"
+  expect_exit 0 "$TFPAL" lock "$central" 2> "$WORK/lock.log"
+  cat "$WORK/lock.log" >&2
+  # The output of init with the empty plugin directory has errors which are expected, so it is shown only at the debug level.
+  if grep -q "Error:" "$WORK/lock.log"; then
+    fail "the output of init must not be shown unless the log level is debug"
+  fi
+  TFPAL_LOG_LEVEL=debug expect_exit 0 "$TFPAL" lock "$central" 2> "$WORK/lock.log"
+  cat "$WORK/lock.log" >&2
+  grep -q "Error:" "$WORK/lock.log" || fail "the output of init must be shown at the debug level"
   expect_exit 0 "$TFPAL" lock --check - . < "$central"
   expect_exit 0 "$tf" init -input=false -lockfile=readonly
   cp .terraform.lock.hcl "$WORK/lock.hcl"

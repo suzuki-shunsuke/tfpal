@@ -27,6 +27,10 @@ It doesn't install providers; the failure to install them is expected.
 Other failures of `terraform init`, such as the failure to download modules or to initialize the backend, make `terraform providers` fail, and tfpal reports the outputs of both.
 With some versions of Terraform such as v1.15.6, which install providers before initializing the backend, tfpal also runs `terraform init -lockfile=readonly` with the allowed providers.
 
+The output of these `init` commands isn't shown, because it has the errors to install providers, which are expected, and would look as if tfpal failed. tfpal logs each command it runs at the info level.
+To see the output, run tfpal with `--log-level debug` (`TFPAL_LOG_LEVEL=debug`).
+If listing the providers fails, tfpal reports the output of `init` in the error. If tfpal is interrupted, e.g. by SIGINT or SIGTERM, while `init` runs, the error has the output of `init` so far.
+
 Whatever the result is, including SIGINT and SIGTERM, tfpal restores `.terraform.lock.hcl` (or leaves the new content) and removes `.terraform/plugin_path` and the temporary plugin directory. The other contents of `.terraform`, such as modules, remain.
 
 `.terraform.lock.hcl` can be a symbolic link, e.g. to share a lock file among directories.
