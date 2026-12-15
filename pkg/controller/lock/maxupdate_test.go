@@ -199,7 +199,7 @@ func TestRun_maxUpdate(t *testing.T) { //nolint:funlen,cyclop
 	}
 }
 
-func TestRun_maxUpdateWarning(t *testing.T) { //nolint:funlen,cyclop
+func TestRun_maxUpdateWarning(t *testing.T) { //nolint:funlen,cyclop,gocognit
 	t.Parallel()
 
 	t.Run("doesn't parse the lock file without --include, --exclude, and --max-update", func(t *testing.T) {
@@ -265,6 +265,41 @@ func TestRun_maxUpdateWarning(t *testing.T) { //nolint:funlen,cyclop
 		}
 		if strings.Contains(logs.String(), baseNotCandidate) {
 			t.Fatalf("must not warn: %s", logs.String())
+		}
+	})
+
+	t.Run("a later directory sharing the lock file uses the version which the earlier directory wrote as the base", func(t *testing.T) {
+		t.Parallel()
+		shared := filepath.Join(t.TempDir(), "shared.hcl")
+		// 3.2.9 isn't allowed
+		if err := os.WriteFile(shared, []byte(lockOf(map[string]string{nullAddr: "3.2.9", randomAddr: "3.6.0"})), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dir1 := t.TempDir()
+		dir2 := t.TempDir()
+		symlink(t, shared, dir1)
+		symlink(t, shared, dir2)
+		ctrl, _ := newController(t, maxUpdateExecutor(t))
+		logs := &bytes.Buffer{}
+		ctrl.Logger = slog.New(slog.NewTextHandler(logs, nil))
+		param := newParam(dir1, dir2)
+		param.Lock = maxUpdateCentralLock()
+		param.Upgrade = true
+		param.MaxUpdate = allowlist.UpdatePatch
+		results := ctrl.Run(t.Context(), param)
+		if len(results[0].Errors) != 0 || len(results[1].Errors) != 0 || !results[0].Updated || results[1].Updated {
+			t.Fatalf("unexpected results: %+v %+v", results[0], results[1])
+		}
+		b, err := os.ReadFile(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(map[string]string{nullAddr: "3.2.4", randomAddr: "3.6.0"}, lockVersions(t, string(b))); diff != "" {
+			t.Fatal(diff)
+		}
+		// Only the first directory warns, because 3.2.4 written by it is a candidate in the second directory.
+		if n := strings.Count(logs.String(), baseNotCandidate); n != 1 {
+			t.Fatalf("must warn once, but got %d: %s", n, logs.String())
 		}
 	})
 
