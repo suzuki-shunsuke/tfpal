@@ -23,7 +23,7 @@ The arguments, the flags except `--check`, the output, and the exit codes are th
 
 So `tfpal update` never selects a version older than the one in `.terraform.lock.hcl` if that version is still a candidate.
 If it isn't (it was removed from the allow list or doesn't satisfy the constraints), both commands select the latest candidate, which can be older.
-If no newer version is allowed, `tfpal update` writes the same content as `tfpal lock` and exits with 0.
+If no newer version is allowed, `tfpal update` writes the same content as `tfpal lock`. So it exits with 0 under the same conditions as `tfpal lock`, i.e. if `.terraform.lock.hcl` is already up to date.
 
 All the providers which the configuration and the state require are updated. You can't update only some of them.
 `tfpal update` doesn't change the version constraints: update them in the configuration to go beyond them.
@@ -68,7 +68,11 @@ The pull request runs `tfpal lock` and `terraform init -lockfile=readonly` as us
 - name: Create a pull request if .terraform.lock.hcl changes
   working-directory: ${{ env.WORKING_DIR }}
   run: |
-    git add .terraform.lock.hcl
+    # A directory without providers has no .terraform.lock.hcl.
+    # tfpal updates the file at the end of a symbolic link, so add that file.
+    if [ -e .terraform.lock.hcl ]; then
+      git add "$(realpath .terraform.lock.hcl)"
+    fi
     if git diff --cached --quiet; then
       exit 0
     fi
