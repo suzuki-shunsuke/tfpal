@@ -74,6 +74,8 @@ type call struct {
 	// lockExists is whether .terraform.lock.hcl existed when the command was executed.
 	lockExists bool
 	lock       string
+	// quiet is Param.Quiet.
+	quiet bool
 }
 
 // fakeExecutor returns the results by the subcommand.
@@ -85,7 +87,7 @@ type fakeExecutor struct {
 }
 
 func (f *fakeExecutor) Exec(_ context.Context, _ string, param *command.Param) (*command.Result, error) {
-	c := &call{args: param.Args}
+	c := &call{args: param.Args, quiet: param.Quiet}
 	if b, err := os.ReadFile(filepath.Join(param.Dir, ".terraform.lock.hcl")); err == nil {
 		c.lockExists = true
 		c.lock = string(b)
@@ -604,6 +606,10 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 				}
 			} else if c.lockExists {
 				t.Errorf("the lock file must not exist while %v", c.args)
+			}
+			// The output of init usually has errors which are expected, so it isn't shown.
+			if isInit := c.args[0] == "init"; c.quiet != isInit {
+				t.Errorf("quiet must be %v for %v", isInit, c.args)
 			}
 		}
 		if len(commands) != 5 {

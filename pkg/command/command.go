@@ -21,6 +21,10 @@ type Param struct {
 	Dir string
 	// Args is the arguments.
 	Args []string
+	// Quiet stops writing the output to Stderr of Command unless the debug level is enabled.
+	// The output is still captured, and added to the error if the command is canceled,
+	// because it isn't shown otherwise.
+	Quiet bool
 }
 
 // Result is the result of an execution.
@@ -51,6 +55,7 @@ const waitDelay = 30 * time.Second
 // Command is the Executor executing commands with os/exec.
 // The output of commands is written to Stderr as well as captured,
 // so that stdout of tfpal is kept for the JSON output.
+// The output of a command with Param.Quiet is only captured unless the debug level is enabled.
 type Command struct {
 	Stderr io.Writer
 	Logger *slog.Logger
@@ -62,8 +67,10 @@ func (c *Command) Exec(ctx context.Context, name string, param *Param) (*Result,
 	cmd := exec.CommandContext(ctx, name, param.Args...) //nolint:gosec
 	cmd.Dir = param.Dir
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&stdout, c.Stderr)
-	cmd.Stderr = io.MultiWriter(&stderr, c.Stderr)
+	// The log level is checked here because it is set after Command is created.
+	stream := !param.Quiet || c.Logger.Enabled(ctx, slog.LevelDebug)
+	cmd.Stdout = c.writer(&stdout, stream)
+	cmd.Stderr = c.writer(&stderr, stream)
 	// Interrupt the command instead of killing it so that Terraform can stop gracefully.
 	// It is killed if it doesn't exit within waitDelay.
 	cmd.Cancel = func() error {
@@ -86,6 +93,10 @@ func (c *Command) Exec(ctx context.Context, name string, param *Param) (*Result,
 		Stderr: stderr.String(),
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if output := result.Output(); !stream && output != "" {
+			// The output isn't shown anywhere else, while it tells where the command stopped.
+			return result, fmt.Errorf("execute %s: %w\n%s output:\n%s", name, ctxErr, name, output)
+		}
 		return result, fmt.Errorf("execute %s: %w", name, ctxErr)
 	}
 	if err == nil {
@@ -97,4 +108,12 @@ func (c *Command) Exec(ctx context.Context, name string, param *Param) (*Result,
 		return result, nil
 	}
 	return result, fmt.Errorf("execute %s: %w", name, err)
+}
+
+// writer returns the writer capturing the output to buf, which also writes it to Stderr if stream is true.
+func (c *Command) writer(buf *bytes.Buffer, stream bool) io.Writer {
+	if stream {
+		return io.MultiWriter(buf, c.Stderr)
+	}
+	return buf
 }

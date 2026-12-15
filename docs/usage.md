@@ -23,6 +23,7 @@ Common flags of `generate`, `lock`, `update`, and `migrate`:
 - `--log-level` (`TFPAL_LOG_LEVEL`): the log level
 
 Logs and the output of terraform are written to stderr.
+The output of the `init` commands which `tfpal lock` and `tfpal update` run to list providers is written only at the debug level (see [tfpal lock](lock.md)).
 A flag takes precedence over the environment variable.
 
 `tfpal docs list` lists the documents embedded in tfpal with their descriptions as JSON, and `tfpal docs show <name>` outputs one of them. They match the installed version of tfpal.
