@@ -58,6 +58,8 @@ type testEnv struct {
 	envs  map[string]string
 	// executor replaces fakeExecutor
 	executor command.Executor
+	// ctx replaces t.Context()
+	ctx context.Context //nolint:containedctx
 }
 
 func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, error) {
@@ -94,7 +96,11 @@ func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, erro
 	if te.executor != nil {
 		executor = te.executor
 	}
-	err := newCommand(logger, env, executor).ExecuteContext(t.Context())
+	ctx := te.ctx
+	if ctx == nil {
+		ctx = t.Context()
+	}
+	err := newCommand(logger, env, executor).ExecuteContext(ctx)
 	read := func(name string) string {
 		b, rerr := os.ReadFile(filepath.Join(dir, name))
 		if rerr != nil {
@@ -407,6 +413,20 @@ func TestUpdate_filter(t *testing.T) { //nolint:funlen,cyclop,gocognit
 		}
 	})
 
+	t.Run("doesn't warn about unmatched patterns if it is interrupted", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		te := &testEnv{executor: cancelingExecutor{cancel: cancel}, ctx: ctx}
+		_, stderr, err := runCommand(t, te, "update", "--include", "hashicorp/foo", lockYAML, dir)
+		if exitCode(err) != 1 || !strings.Contains(stderr, "canceled") || strings.Contains(stderr, "matches no provider") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+
 	t.Run("doesn't warn about unmatched patterns if no directory is listed", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -419,6 +439,19 @@ func TestUpdate_filter(t *testing.T) { //nolint:funlen,cyclop,gocognit
 			t.Fatalf("unexpected result: %v %s", err, stderr)
 		}
 	})
+}
+
+// cancelingExecutor answers like rangeExecutor and cancels the context after listing the providers.
+type cancelingExecutor struct {
+	cancel context.CancelFunc
+}
+
+func (e cancelingExecutor) Exec(ctx context.Context, tf string, param *command.Param) (*command.Result, error) {
+	r, err := rangeExecutor{}.Exec(ctx, tf, param)
+	if param.Args[0] == "providers" {
+		e.cancel()
+	}
+	return r, err
 }
 
 // failingExecutor fails every command.

@@ -77,8 +77,10 @@ It doesn't warn if no directory's providers were listed or if tfpal is interrupt
 
 If directories share `.terraform.lock.hcl` by symbolic links, tfpal processes them in order and each of them writes the lock file, so the last one wins.
 Give them the same version constraints.
-One run of `tfpal update` applies the same `--include` and `--exclude` to all the directories.
 Otherwise the directories select different versions (and `tfpal lock` writes different `constraints` too), and they overwrite each other: `tfpal update` can exit with 3 every time while the content after the run is the same as before.
+
+With `--include` or `--exclude`, process the directories sharing a lock file in the same run of `tfpal update`, which applies the same patterns to all of them.
+Separate runs with different patterns stack on each other's results: each run keeps the versions which the previous run wrote for the providers which it doesn't select.
 
 ## GitHub Actions
 
