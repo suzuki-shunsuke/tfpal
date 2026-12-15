@@ -58,6 +58,8 @@ type testEnv struct {
 	envs  map[string]string
 	// executor replaces fakeExecutor
 	executor command.Executor
+	// ctx replaces t.Context()
+	ctx context.Context //nolint:containedctx
 }
 
 func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, error) {
@@ -94,7 +96,11 @@ func runCommand(t *testing.T, te *testEnv, args ...string) (string, string, erro
 	if te.executor != nil {
 		executor = te.executor
 	}
-	err := newCommand(logger, env, executor).ExecuteContext(t.Context())
+	ctx := te.ctx
+	if ctx == nil {
+		ctx = t.Context()
+	}
+	err := newCommand(logger, env, executor).ExecuteContext(ctx)
 	read := func(name string) string {
 		b, rerr := os.ReadFile(filepath.Join(dir, name))
 		if rerr != nil {
@@ -250,8 +256,7 @@ const centralLockTwoVersions = centralLock + `      - version: "3.2.4"
 
 func TestUpdate(t *testing.T) { //nolint:funlen,cyclop
 	t.Parallel()
-	oldLock := strings.ReplaceAll(okLockHCL, `constraints = "3.2.3"`, `constraints = "~> 3.2"`)
-	newLock := strings.NewReplacer(`version     = "3.2.3"`, `version     = "3.2.4"`, `"h1:a"`, `"h1:b"`, `"zh:a"`, `"zh:b"`).Replace(oldLock)
+	oldLock, newLock := updateLocks()
 
 	t.Run("updates the lock file to the latest allowed version and exits with 3", func(t *testing.T) {
 		t.Parallel()
@@ -321,6 +326,139 @@ func TestUpdate(t *testing.T) { //nolint:funlen,cyclop
 			t.Fatalf("unexpected result: %v", err)
 		}
 	})
+}
+
+// updateLocks returns .terraform.lock.hcl before and after tfpal update with centralLockTwoVersions and rangeExecutor.
+func updateLocks() (string, string) {
+	oldLock := strings.ReplaceAll(okLockHCL, `constraints = "3.2.3"`, `constraints = "~> 3.2"`)
+	newLock := strings.NewReplacer(`version     = "3.2.3"`, `version     = "3.2.4"`, `"h1:a"`, `"h1:b"`, `"zh:a"`, `"zh:b"`).Replace(oldLock)
+	return oldLock, newLock
+}
+
+func TestUpdate_filter(t *testing.T) { //nolint:funlen,cyclop,gocognit
+	t.Parallel()
+	oldLock, newLock := updateLocks()
+
+	t.Run("--exclude keeps the version", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		lockFile := filepath.Join(dir, ".terraform.lock.hcl")
+		writeFile(t, lockFile, oldLock)
+		te := &testEnv{executor: rangeExecutor{}}
+		_, stderr, err := runCommand(t, te, "update", "--exclude", "foo/bar, hashicorp/null", lockYAML, dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v %s", err, stderr)
+		}
+		if strings.Contains(stderr, "hashicorp/null") || !strings.Contains(stderr, "the pattern matches no provider required by the directories") || !strings.Contains(stderr, "--exclude foo/bar") {
+			t.Fatalf("unexpected stderr: %s", stderr)
+		}
+		b, rerr := os.ReadFile(lockFile)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if diff := cmp.Diff(oldLock, string(b)); diff != "" {
+			t.Fatal(diff)
+		}
+		// --include updates it
+		if _, _, err := runCommand(t, te, "update", "--include", "hashicorp/foo", "--include", "registry.terraform.io/hashicorp/null", lockYAML, dir); exitCode(err) != ExitCodeUpdated {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		b, rerr = os.ReadFile(lockFile)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if diff := cmp.Diff(newLock, string(b)); diff != "" {
+			t.Fatal(diff)
+		}
+	})
+
+	t.Run("rejects invalid patterns before processing directories", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{name: "an empty value", args: []string{"--include", ""}, want: `--include has an empty pattern: ""`},
+			{name: "an empty value with another value", args: []string{"--exclude", "hashicorp/null", "--exclude", ""}, want: `--exclude has an empty pattern: ""`},
+			{name: "an empty pattern after a comma", args: []string{"--include", "hashicorp/null,"}, want: `--include has an empty pattern: "hashicorp/null,"`},
+			{name: "a pattern with one part", args: []string{"--include", "null"}, want: `--include "null" must be <namespace>/<type> or <hostname>/<namespace>/<type>`},
+			{name: "a bad pattern", args: []string{"--exclude", "hashicorp/[null"}, want: `--exclude "hashicorp/[null" is an invalid pattern`},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				lockYAML := filepath.Join(dir, "central.yaml")
+				writeFile(t, lockYAML, centralLockTwoVersions)
+				args := append(append([]string{"update", "--output", "json"}, tt.args...), lockYAML, dir)
+				stdout, _, err := runCommand(t, &testEnv{executor: rangeExecutor{}}, args...)
+				if exitCode(err) != 1 {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				got := map[string]any{}
+				if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+					t.Fatal(err)
+				}
+				errs, _ := got["errors"].([]any)
+				if len(errs) != 1 || !strings.Contains(errs[0].(string), tt.want) || cmp.Diff([]any{}, got["directories"]) != "" { //nolint:forcetypeassert
+					t.Fatalf("unexpected output: %s", stdout)
+				}
+				if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("no directory must be processed: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("doesn't warn about unmatched patterns if it is interrupted", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		te := &testEnv{executor: cancelingExecutor{cancel: cancel}, ctx: ctx}
+		_, stderr, err := runCommand(t, te, "update", "--include", "hashicorp/foo", lockYAML, dir)
+		if exitCode(err) != 1 || !strings.Contains(stderr, "canceled") || strings.Contains(stderr, "matches no provider") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+
+	t.Run("doesn't warn about unmatched patterns if no directory is listed", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		// The providers aren't listed because the commands fail.
+		te := &testEnv{executor: failingExecutor{}}
+		_, stderr, err := runCommand(t, te, "update", "--include", "hashicorp/foo", lockYAML, dir)
+		if exitCode(err) != 1 || strings.Contains(stderr, "matches no provider") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+}
+
+// cancelingExecutor answers like rangeExecutor and cancels the context after listing the providers.
+type cancelingExecutor struct {
+	cancel context.CancelFunc
+}
+
+func (e cancelingExecutor) Exec(ctx context.Context, tf string, param *command.Param) (*command.Result, error) {
+	r, err := rangeExecutor{}.Exec(ctx, tf, param)
+	if param.Args[0] == "providers" {
+		e.cancel()
+	}
+	return r, err
+}
+
+// failingExecutor fails every command.
+type failingExecutor struct{}
+
+func (failingExecutor) Exec(context.Context, string, *command.Param) (*command.Result, error) {
+	return nil, errors.New("failed")
 }
 
 func TestGenerate(t *testing.T) {

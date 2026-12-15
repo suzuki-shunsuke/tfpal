@@ -4,7 +4,7 @@ tfpal (Terraform Provider Allow List) restricts the Terraform and OpenTofu provi
 
 - A central repository manages the allowed providers and versions (`tf-provider-allowlist.yaml`) and their hashes (`tf-provider-allowlist-lock.yaml`)
 - `tfpal lock` generates and checks `.terraform.lock.hcl` of each root module only from the allowed versions and hashes
-- `tfpal update` updates the providers in `.terraform.lock.hcl` to the latest allowed versions which satisfy the version constraints
+- `tfpal update` updates the providers in `.terraform.lock.hcl` to the latest allowed versions which satisfy the version constraints. `--include` and `--exclude` select the providers to update
 - `terraform init -lockfile=readonly` fails if a required provider isn't in `.terraform.lock.hcl` or its hash doesn't match. A missing provider may be downloaded before init fails, but it isn't run as long as the job stops on the failure
 
 So a pull request can't use a provider or a version which the central repository doesn't allow, and can't add it to the allow list in the same pull request.

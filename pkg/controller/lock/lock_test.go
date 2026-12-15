@@ -1011,3 +1011,192 @@ func assertReadonlyInitLock(t *testing.T, exec *fakeExecutor, want string) {
 		t.Fatal("the readonly init must run")
 	}
 }
+
+// TestRun_upgradeFilter tests tfpal update with --include and --exclude.
+func TestRun_upgradeFilter(t *testing.T) { //nolint:funlen,gocognit,cyclop
+	t.Parallel()
+	const randomAddr = "registry.terraform.io/hashicorp/random"
+	const twoProvidersOutput = `Providers required by configuration:
+.
+├── provider[registry.terraform.io/hashicorp/null] ~> 3.2
+└── provider[registry.terraform.io/hashicorp/random] ~> 3.6
+`
+	const oldLock = `provider "registry.terraform.io/hashicorp/null" {
+  version = "3.2.3"
+  hashes = ["h1:323"]
+}
+
+provider "registry.terraform.io/hashicorp/random" {
+  version = "3.6.0"
+  hashes = ["h1:360"]
+}
+`
+	centralLock := func() *allowlist.LockFile {
+		l := testLock()
+		l.Providers = append(l.Providers, &allowlist.LockedProvider{
+			Provider: randomAddr,
+			Versions: []*allowlist.LockedVersion{
+				{Version: "3.6.0", ZH: []string{"zh:360"}, H1: map[string]string{"linux_amd64": "h1:360"}},
+				{Version: "3.7.0", ZH: []string{"zh:370"}, H1: map[string]string{"linux_amd64": "h1:370"}},
+			},
+		})
+		return l
+	}
+	executor := func(t *testing.T) *fakeExecutor {
+		t.Helper()
+		return &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+			"init": initCreatingPluginPath,
+			"providers": func(string, []string, int) (*command.Result, error) {
+				return &command.Result{Stdout: twoProvidersOutput}, nil
+			},
+		}}
+	}
+	versions := func(t *testing.T, content string) map[string]string {
+		t.Helper()
+		providers, err := allowlist.ParseLockHCL([]byte(content), ".terraform.lock.hcl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, p := range providers {
+			m[p.Provider] = p.Version
+		}
+		return m
+	}
+	tests := []struct {
+		name        string
+		current     string
+		include     []string
+		exclude     []string
+		want        map[string]string
+		wantUpdated bool
+	}{
+		{
+			name:        "include updates only the matching providers",
+			current:     oldLock,
+			include:     []string{"hashicorp/null"},
+			want:        map[string]string{nullAddr: "3.3.0", randomAddr: "3.6.0"},
+			wantUpdated: true,
+		},
+		{
+			name:        "exclude keeps the matching providers",
+			current:     oldLock,
+			exclude:     []string{"hashicorp/null"},
+			want:        map[string]string{nullAddr: "3.2.3", randomAddr: "3.7.0"},
+			wantUpdated: true,
+		},
+		{
+			name:        "exclude wins over include",
+			current:     oldLock,
+			include:     []string{"hashicorp/*"},
+			exclude:     []string{"hashicorp/null"},
+			want:        map[string]string{nullAddr: "3.2.3", randomAddr: "3.7.0"},
+			wantUpdated: true,
+		},
+		{
+			name:    "no provider is selected, so the result is the same as tfpal lock",
+			current: oldLock,
+			include: []string{"hashicorp/aws"},
+			want:    map[string]string{nullAddr: "3.2.3", randomAddr: "3.6.0"},
+			// constraints are added
+			wantUpdated: true,
+		},
+		{
+			name:        "a provider which isn't selected and isn't in the lock file selects the latest",
+			current:     `provider "registry.terraform.io/hashicorp/null" {` + "\n  version = \"3.2.3\"\n  hashes = [\"h1:323\"]\n}\n",
+			include:     []string{"hashicorp/null"},
+			want:        map[string]string{nullAddr: "3.3.0", randomAddr: "3.7.0"},
+			wantUpdated: true,
+		},
+		{
+			name:        "a lock file which can't be parsed is regenerated with the latest versions",
+			current:     "<<<<<<< HEAD\n",
+			exclude:     []string{"hashicorp/null"},
+			want:        map[string]string{nullAddr: "3.3.0", randomAddr: "3.7.0"},
+			wantUpdated: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeLock(t, dir, tt.current)
+			ctrl, tempDir := newController(t, executor(t))
+			param := newParam(dir)
+			param.Lock = centralLock()
+			param.Upgrade = true
+			f, err := lock.NewProviderFilter(tt.include, tt.exclude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			param.Filter = f
+			results := ctrl.Run(t.Context(), param)
+			if len(results[0].Errors) != 0 || results[0].Updated != tt.wantUpdated {
+				t.Fatalf("unexpected result: %+v", results[0])
+			}
+			got, _ := readLock(t, dir)
+			if diff := cmp.Diff(tt.want, versions(t, got)); diff != "" {
+				t.Fatal(diff)
+			}
+			assertCleaned(t, dir, tempDir)
+		})
+	}
+
+	t.Run("records the required providers", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeLock(t, dir, oldLock+`
+provider "registry.terraform.io/hashicorp/aws" {
+  version = "6.0.0"
+  hashes = ["h1:600"]
+}
+`)
+		ctrl, _ := newController(t, executor(t))
+		param := newParam(dir)
+		param.Lock = centralLock()
+		param.Upgrade = true
+		// aws is only in the lock file, so it doesn't count
+		f, err := lock.NewProviderFilter([]string{"hashicorp/random", "hashicorp/aws"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		param.Filter = f
+		ctrl.Run(t.Context(), param)
+		if diff := cmp.Diff([]string{"--include hashicorp/aws"}, f.Unmatched()); diff != "" {
+			t.Fatal(diff)
+		}
+	})
+
+	t.Run("keeps the versions of the providers which aren't selected when initializing the backend with the allowed providers", func(t *testing.T) {
+		t.Parallel()
+		const old = `provider "registry.terraform.io/hashicorp/null" {
+  version = "3.2.3"
+  hashes = ["h1:323"]
+}
+`
+		dir := t.TempDir()
+		writeLock(t, dir, old)
+		exec := backendInitExecutor(t)
+		ctrl, _ := newController(t, exec)
+		param := newParam(dir)
+		param.Upgrade = true
+		f, err := lock.NewProviderFilter(nil, []string{"hashicorp/null"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		param.Filter = f
+		results := ctrl.Run(t.Context(), param)
+		if len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		for _, c := range exec.calls {
+			if strings.Contains(strings.Join(c.args, " "), "-lockfile=readonly") && !strings.Contains(c.lock, `version     = "3.2.3"`) {
+				t.Fatalf("the readonly init must run with the kept version: %s", c.lock)
+			}
+		}
+		got, _ := readLock(t, dir)
+		if diff := cmp.Diff(map[string]string{nullAddr: "3.2.3"}, versions(t, got)); diff != "" {
+			t.Fatal(diff)
+		}
+	})
+}
