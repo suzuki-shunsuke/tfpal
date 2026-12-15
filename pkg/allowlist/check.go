@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/apparentlymart/go-versions/versions"
 )
 
 func describeSource(source string) string {
@@ -93,24 +95,65 @@ func allowedVersions(lock *LockFile, provider string) []*LockedVersion {
 	return nil
 }
 
-// selectVersion returns the version in the existing lock file if it is a candidate, otherwise the latest candidate.
-func selectVersion(provider string, candidates []*LockedVersion, existing []*LockedHCLProvider) *LockedVersion {
-	idx := slices.IndexFunc(existing, func(e *LockedHCLProvider) bool { return e.Provider == provider })
-	if idx >= 0 {
-		if c := slices.IndexFunc(candidates, func(c *LockedVersion) bool { return c.Version == existing[idx].Version }); c >= 0 {
-			return candidates[c]
+// selectVersion returns the version in the existing lock file (sel.Keep) if it is a candidate.
+// If the provider has a base version of --max-update (sel.Base), it returns the latest candidate in the range from the base version.
+// Otherwise it returns the latest candidate.
+// inRangeFound is false if the provider has a base version but no candidate is in the range.
+func selectVersion(provider string, candidates []*LockedVersion, sel *Selection) (selected *LockedVersion, hasBase, inRangeFound bool) {
+	if sel != nil {
+		idx := slices.IndexFunc(sel.Keep, func(e *LockedHCLProvider) bool { return e.Provider == provider })
+		if idx >= 0 {
+			if c := slices.IndexFunc(candidates, func(c *LockedVersion) bool { return c.Version == sel.Keep[idx].Version }); c >= 0 {
+				return candidates[c], false, false
+			}
 		}
 	}
+	if _, base, ok := sel.baseVersion(provider); ok {
+		var inRangeCandidates []*LockedVersion
+		for _, c := range candidates {
+			v, err := versions.ParseVersion(c.Version)
+			if err == nil && inRange(sel.MaxUpdate, base, v) {
+				inRangeCandidates = append(inRangeCandidates, c)
+			}
+		}
+		if len(inRangeCandidates) > 0 {
+			return latestVersion(inRangeCandidates), true, true
+		}
+		return latestVersion(candidates), true, false
+	}
+	return latestVersion(candidates), false, false
+}
+
+func latestVersion(candidates []*LockedVersion) *LockedVersion {
 	return slices.MaxFunc(candidates, func(a, b *LockedVersion) int {
 		return CompareVersions(a.Version, b.Version)
 	})
 }
 
+// baseNotCandidate returns the report of the provider if its base version of --max-update isn't a candidate.
+func baseNotCandidate(provider string, allowed, candidates []*LockedVersion, sel *Selection, selected *LockedVersion, inRangeFound bool) *BaseNotCandidate {
+	baseVersion, _, ok := sel.baseVersion(provider)
+	if !ok {
+		return nil
+	}
+	isVersion := func(v *LockedVersion) bool { return v.Version == baseVersion }
+	if slices.ContainsFunc(candidates, isVersion) {
+		return nil
+	}
+	return &BaseNotCandidate{
+		Provider:    provider,
+		BaseVersion: baseVersion,
+		NotAllowed:  !slices.ContainsFunc(allowed, isVersion),
+		Selected:    selected.Version,
+		BeyondRange: !inRangeFound,
+	}
+}
+
 // checkGroup selects a version of a provider.
-func checkGroup(g *requirementGroup, lock *LockFile, existing []*LockedHCLProvider) (*LockedHCLProvider, []string) {
+func checkGroup(g *requirementGroup, lock *LockFile, sel *Selection) (*LockedHCLProvider, *BaseNotCandidate, []string) {
 	cs, errs := g.constraints()
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, nil, errs
 	}
 	allowed := allowedVersions(lock, g.provider)
 	var candidates []*LockedVersion
@@ -120,11 +163,15 @@ func checkGroup(g *requirementGroup, lock *LockFile, existing []*LockedHCLProvid
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, []string{g.noCandidateError(allowed)}
+		return nil, nil, []string{g.noCandidateError(allowed)}
 	}
-	selected := selectVersion(g.provider, candidates, existing)
+	selected, hasBase, inRangeFound := selectVersion(g.provider, candidates, sel)
 	if len(selected.H1) == 0 {
-		return nil, []string{fmt.Sprintf("%s %s has no h1: hash in the provider allowlist lock file", g.provider, selected.Version)}
+		return nil, nil, []string{fmt.Sprintf("%s %s has no h1: hash in the provider allowlist lock file", g.provider, selected.Version)}
+	}
+	var report *BaseNotCandidate
+	if hasBase {
+		report = baseNotCandidate(g.provider, allowed, candidates, sel, selected, inRangeFound)
 	}
 	constraints := ConstraintsString(cs)
 	return &LockedHCLProvider{
@@ -133,7 +180,7 @@ func checkGroup(g *requirementGroup, lock *LockFile, existing []*LockedHCLProvid
 		Constraints:    constraints,
 		HasConstraints: constraints != "",
 		Hashes:         VersionHashes(selected),
-	}, nil
+	}, report, nil
 }
 
 // CheckRequirements selects a version of each required provider from the versions allowed by the central lock file.
@@ -145,20 +192,32 @@ func checkGroup(g *requirementGroup, lock *LockFile, existing []*LockedHCLProvid
 // existing is the providers in the existing .terraform.lock.hcl.
 // The returned providers are set only if no error is returned.
 func CheckRequirements(requirements []*Requirement, lock *LockFile, existing []*LockedHCLProvider) ([]*LockedHCLProvider, []string) {
+	providers, _, errs := SelectVersions(requirements, lock, &Selection{Keep: existing})
+	return providers, errs
+}
+
+// SelectVersions selects a version of each required provider like CheckRequirements, according to sel.
+// It also returns the providers whose base versions of --max-update aren't candidates.
+// The returned providers and reports are set only if no error is returned.
+func SelectVersions(requirements []*Requirement, lock *LockFile, sel *Selection) ([]*LockedHCLProvider, []*BaseNotCandidate, []string) {
 	var errs []string
 	var providers []*LockedHCLProvider
+	var reports []*BaseNotCandidate
 	for _, g := range groupRequirements(requirements) {
-		p, e := checkGroup(g, lock, existing)
+		p, report, e := checkGroup(g, lock, sel)
 		if len(e) > 0 {
 			errs = append(errs, e...)
 			continue
 		}
 		providers = append(providers, p)
+		if report != nil {
+			reports = append(reports, report)
+		}
 	}
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, nil, errs
 	}
-	return providers, nil
+	return providers, reports, nil
 }
 
 // CheckExistingLock checks an existing .terraform.lock.hcl against the central lock file.

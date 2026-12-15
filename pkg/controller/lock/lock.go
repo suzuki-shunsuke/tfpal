@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/suzuki-shunsuke/tfpal/pkg/allowlist"
 	"github.com/suzuki-shunsuke/tfpal/pkg/command"
@@ -39,6 +38,9 @@ type Param struct {
 	// The other providers keep the versions in the existing .terraform.lock.hcl like tfpal lock.
 	// It is used only if Upgrade is true.
 	Filter *ProviderFilter
+	// MaxUpdate limits how far tfpal update moves the selected providers from the versions in the existing .terraform.lock.hcl.
+	// The zero value doesn't limit it. It is used only if Upgrade is true.
+	MaxUpdate allowlist.UpdateLevel
 	// Lock is the central provider allowlist lock file.
 	Lock *allowlist.LockFile
 	// LockName is the name of the central provider allowlist lock file, used in messages.
@@ -199,15 +201,15 @@ func (c *Controller) generate(ctx context.Context, param *Param, result *DirResu
 		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, param.command(), err))
 		return
 	}
-	existing := c.existingVersions(param, current, result.LockFile, exists)
+	sel := c.selection(param, current, result.LockFile, exists)
 	lr := &lister{
-		ctrl:     c,
-		param:    param,
-		dir:      result.Dir,
-		lockFile: result.LockFile,
-		exists:   exists,
-		existing: existing,
-		tool:     param.TFCommand,
+		ctrl:      c,
+		param:     param,
+		dir:       result.Dir,
+		lockFile:  result.LockFile,
+		exists:    exists,
+		selection: sel,
+		tool:      param.TFCommand,
 	}
 	requirements, errs := lr.list(ctx)
 	if len(errs) > 0 {
@@ -221,30 +223,77 @@ func (c *Controller) generate(ctx context.Context, param *Param, result *DirResu
 	if param.Upgrade && param.Filter != nil {
 		param.Filter.Record(requiredProviders(requirements))
 	}
-	providers, errs := allowlist.CheckRequirements(requirements, param.Lock, existing)
+	providers, reports, errs := allowlist.SelectVersions(requirements, param.Lock, sel)
 	if len(errs) > 0 {
 		result.Title = allowlistErrorTitle(result.Dir, param.LockName)
 		result.Errors = append(result.Errors, errs...)
 		return
 	}
 	c.write(param, result, lr.tool, providers, current, exists)
+	if len(result.Errors) == 0 {
+		c.warnBaseNotCandidates(param, result, reports)
+	}
 }
 
-// existingVersions returns the providers in the existing lock file whose versions are kept.
-// tfpal lock keeps all of them.
-// tfpal update keeps none of them, so it doesn't parse the lock file,
-// except the providers which --include and --exclude don't select.
-func (c *Controller) existingVersions(param *Param, current, lockFile string, exists bool) []*allowlist.LockedHCLProvider {
-	if !exists || (param.Upgrade && param.Filter == nil) {
-		return nil
+// warnBaseNotCandidates warns about the providers whose base versions of --max-update aren't candidates.
+func (c *Controller) warnBaseNotCandidates(param *Param, result *DirResult, reports []*allowlist.BaseNotCandidate) {
+	for _, r := range reports {
+		reason := "it doesn't satisfy the version constraints"
+		if r.NotAllowed {
+			reason = "it isn't allowed by the provider allowlist"
+		}
+		msg := fmt.Sprintf("%s %s in %s isn't a candidate because %s, so %s is selected in the range of --max-update %s",
+			r.Provider, r.BaseVersion, result.LockFile, reason, r.Selected, param.MaxUpdate)
+		if r.BeyondRange {
+			msg = fmt.Sprintf("%s %s in %s isn't a candidate because %s, and no candidate is in the range of --max-update %s, so %s is selected beyond the range",
+				r.Provider, r.BaseVersion, result.LockFile, reason, param.MaxUpdate, r.Selected)
+		}
+		c.Logger.Warn(msg, "dir", result.Dir, "provider", r.Provider, "base_version", r.BaseVersion, "selected_version", r.Selected)
+	}
+}
+
+// selection returns how the versions are selected from the existing lock file.
+// tfpal lock keeps all the versions in it.
+// tfpal update keeps the versions of the providers which --include and --exclude don't select,
+// and uses the versions of the selected providers as the base versions of --max-update.
+// The lock file is parsed only if it is needed:
+// tfpal update without --include, --exclude, and --max-update minor or patch doesn't parse it.
+func (c *Controller) selection(param *Param, current, lockFile string, exists bool) *allowlist.Selection {
+	sel := &allowlist.Selection{MaxUpdate: param.MaxUpdate}
+	if !param.Upgrade {
+		sel.MaxUpdate = allowlist.UpdateMajor
+	}
+	if !exists || (param.Upgrade && param.Filter == nil && sel.MaxUpdate == allowlist.UpdateMajor) {
+		return sel
 	}
 	existing := c.parseExisting(current, lockFile)
 	if !param.Upgrade {
-		return existing
+		sel.Keep = existing
+		return sel
 	}
-	return slices.DeleteFunc(existing, func(p *allowlist.LockedHCLProvider) bool {
-		return param.Filter.Selected(p.Provider)
-	})
+	selected, kept := splitSelected(param.Filter, existing)
+	sel.Keep = kept
+	if sel.MaxUpdate != allowlist.UpdateMajor {
+		sel.Base = selected
+	}
+	return sel
+}
+
+// splitSelected splits the providers into those which the filter selects and the others.
+// A nil filter selects all providers.
+func splitSelected(filter *ProviderFilter, providers []*allowlist.LockedHCLProvider) ([]*allowlist.LockedHCLProvider, []*allowlist.LockedHCLProvider) {
+	if filter == nil {
+		return providers, nil
+	}
+	var selected, others []*allowlist.LockedHCLProvider
+	for _, p := range providers {
+		if filter.Selected(p.Provider) {
+			selected = append(selected, p)
+		} else {
+			others = append(others, p)
+		}
+	}
+	return selected, others
 }
 
 // requiredProviders returns the addresses of the required providers except builtin providers.

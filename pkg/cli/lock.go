@@ -81,6 +81,9 @@ type lockMode struct {
 	// include and exclude are the values of --include and --exclude of tfpal update.
 	include []string
 	exclude []string
+	// maxUpdate is the value of --max-update of tfpal update. It is used only if maxUpdateSet is true.
+	maxUpdate    string
+	maxUpdateSet bool
 	// usage is the usage of the command shown when the path to tf-provider-allowlist-lock.yaml isn't passed.
 	usage string
 }
@@ -126,7 +129,7 @@ func lockParam(args []string, cf *commonFlags, mode *lockMode, logger *slogutil.
 	if err != nil {
 		return nil, err //nolint:wrapcheck
 	}
-	filter, err := mode.filter()
+	filter, maxUpdate, err := mode.updateOptions()
 	if err != nil {
 		return nil, err
 	}
@@ -139,11 +142,25 @@ func lockParam(args []string, cf *commonFlags, mode *lockMode, logger *slogutil.
 		Check:     mode.check,
 		Upgrade:   mode.upgrade,
 		Filter:    filter,
+		MaxUpdate: maxUpdate,
 		Lock:      lockFile,
 		LockName:  lockName,
 		Dirs:      dirs,
 		Getenv:    env.Getenv,
 	}, nil
+}
+
+// updateOptions returns the options of tfpal update: --include, --exclude, and --max-update.
+func (m *lockMode) updateOptions() (*lock.ProviderFilter, allowlist.UpdateLevel, error) {
+	filter, err := m.filter()
+	if err != nil {
+		return nil, allowlist.UpdateMajor, err
+	}
+	maxUpdate, err := m.updateLevel()
+	if err != nil {
+		return nil, allowlist.UpdateMajor, err
+	}
+	return filter, maxUpdate, nil
 }
 
 // filter returns the filter of --include and --exclude. It returns nil if neither is given.
@@ -160,6 +177,15 @@ func (m *lockMode) filter() (*lock.ProviderFilter, error) {
 		return nil, err
 	}
 	return lock.NewProviderFilter(include, exclude) //nolint:wrapcheck
+}
+
+// updateLevel returns the value of --max-update. It returns UpdateMajor, which doesn't limit the update, if it isn't given.
+// An empty value is an error, so that an empty variable such as --max-update "$LEVEL" doesn't remove the limit.
+func (m *lockMode) updateLevel() (allowlist.UpdateLevel, error) {
+	if !m.maxUpdateSet {
+		return allowlist.UpdateMajor, nil
+	}
+	return allowlist.ParseUpdateLevel(m.maxUpdate) //nolint:wrapcheck
 }
 
 // splitPatterns splits the values of a flag by commas and trims the spaces around each pattern.

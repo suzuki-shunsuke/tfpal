@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -303,7 +304,7 @@ func TestUpdate(t *testing.T) { //nolint:funlen,cyclop
 	t.Run("requires the path to the lock YAML", func(t *testing.T) {
 		t.Parallel()
 		_, stderr, err := runCommand(t, &testEnv{}, "update")
-		if exitCode(err) != 1 || !strings.Contains(stderr, "is required: tfpal update [--include <pattern>]... [--exclude <pattern>]... <allowlist-lock-file> [dir ...]") {
+		if exitCode(err) != 1 || !strings.Contains(stderr, "is required: tfpal update [--include <pattern>]... [--exclude <pattern>]... [--max-update <major|minor|patch>] <allowlist-lock-file> [dir ...]") {
 			t.Fatalf("unexpected result: %v %s", err, stderr)
 		}
 	})
@@ -437,6 +438,76 @@ func TestUpdate_filter(t *testing.T) { //nolint:funlen,cyclop,gocognit
 		_, stderr, err := runCommand(t, te, "update", "--include", "hashicorp/foo", lockYAML, dir)
 		if exitCode(err) != 1 || strings.Contains(stderr, "matches no provider") {
 			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+}
+
+func TestUpdate_maxUpdate(t *testing.T) { //nolint:funlen,gocognit,cyclop
+	t.Parallel()
+	oldLock, newLock := updateLocks()
+
+	t.Run("warns if the base version isn't a candidate", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		lockFile := filepath.Join(dir, ".terraform.lock.hcl")
+		// 3.1.0 isn't allowed
+		writeFile(t, lockFile, strings.ReplaceAll(oldLock, `version     = "3.2.3"`, `version     = "3.1.0"`))
+		te := &testEnv{executor: rangeExecutor{}}
+		_, stderr, err := runCommand(t, te, "update", "--max-update", "minor", lockYAML, dir)
+		if exitCode(err) != ExitCodeUpdated {
+			t.Fatalf("unexpected error: %v %s", err, stderr)
+		}
+		if !strings.Contains(stderr, "3.1.0") || !strings.Contains(stderr, "isn't a candidate because it isn't allowed by the provider allowlist") || !strings.Contains(stderr, "--max-update minor") {
+			t.Fatalf("unexpected stderr: %s", stderr)
+		}
+		b, rerr := os.ReadFile(lockFile)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if diff := cmp.Diff(newLock, string(b)); diff != "" {
+			t.Fatal(diff)
+		}
+	})
+
+	t.Run("doesn't read the base version without --max-update", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		writeFile(t, filepath.Join(dir, ".terraform.lock.hcl"), strings.ReplaceAll(oldLock, `version     = "3.2.3"`, `version     = "3.1.0"`))
+		_, stderr, err := runCommand(t, &testEnv{executor: rangeExecutor{}}, "update", "--max-update", "major", lockYAML, dir)
+		if exitCode(err) != ExitCodeUpdated || strings.Contains(stderr, "isn't a candidate") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+
+	t.Run("rejects invalid values before processing directories", func(t *testing.T) {
+		t.Parallel()
+		for _, v := range []string{"", "Minor", "foo"} {
+			t.Run(v, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				lockYAML := filepath.Join(dir, "central.yaml")
+				writeFile(t, lockYAML, centralLockTwoVersions)
+				stdout, _, err := runCommand(t, &testEnv{executor: rangeExecutor{}}, "update", "--output", "json", "--max-update", v, lockYAML, dir)
+				if exitCode(err) != 1 {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				got := map[string]any{}
+				if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+					t.Fatal(err)
+				}
+				errs, _ := got["errors"].([]any)
+				want := fmt.Sprintf("--max-update must be major, minor, or patch, but got %q", v)
+				if len(errs) != 1 || errs[0] != want || cmp.Diff([]any{}, got["directories"]) != "" {
+					t.Fatalf("unexpected output: %s", stdout)
+				}
+				if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("no directory must be processed: %v", err)
+				}
+			})
 		}
 	})
 }

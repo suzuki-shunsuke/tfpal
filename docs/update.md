@@ -1,5 +1,5 @@
 ---
-description: "`tfpal update`: updating the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml and the version constraints, like `terraform init -upgrade`. How it differs from `tfpal lock`, selecting the providers to update by `--include` and `--exclude`, lock files shared by symbolic links, and running it in CI. Use when a new version is added to the allow list and lock files should use it."
+description: "`tfpal update`: updating the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml and the version constraints, like `terraform init -upgrade`. How it differs from `tfpal lock`, selecting the providers to update by `--include` and `--exclude`, limiting the update to minor or patch updates by `--max-update`, lock files shared by symbolic links, and running it in CI. Use when a new version is added to the allow list and lock files should use it."
 ---
 
 # tfpal update
@@ -13,25 +13,26 @@ tfpal update "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml" aws/foo aws/bar
 ```
 
 The arguments, the output, and the exit codes are the same as [tfpal lock](lock.md).
-The flags are the same except that `tfpal update` doesn't have `--check` and has `--include` and `--exclude` (see [Selecting the providers to update](#selecting-the-providers-to-update)).
+The flags are the same except that `tfpal update` doesn't have `--check` and has `--include` and `--exclude` (see [Selecting the providers to update](#selecting-the-providers-to-update)) and `--max-update` (see [Limiting the update by --max-update](#limiting-the-update-by---max-update)).
 
 ## How it differs from tfpal lock
 
 `tfpal update` does what `tfpal lock` without `--check` does, except how it selects the versions.
 
 - `tfpal lock` keeps the version in the existing `.terraform.lock.hcl` if it is allowed and satisfies the version constraints. So a new version added to the allow list isn't used until you run `tfpal update`
-- `tfpal update` selects the latest allowed version which satisfies the version constraints of the configuration (including child modules and test files) and the state, whatever versions the existing `.terraform.lock.hcl` has. With `--include` or `--exclude`, this applies only to the selected providers, and the others are handled like `tfpal lock`
+- `tfpal update` selects the latest allowed version which satisfies the version constraints of the configuration (including child modules and test files) and the state, whatever versions the existing `.terraform.lock.hcl` has. With `--include` or `--exclude`, this applies only to the selected providers, and the others are handled like `tfpal lock`. With `--max-update minor` or `patch`, the latest candidate in the range from the version in `.terraform.lock.hcl` is selected
 
 So `tfpal update` never selects a version older than the one in `.terraform.lock.hcl` if that version is still a candidate.
 If it isn't (it was removed from the allow list or doesn't satisfy the constraints), both commands select the latest candidate, which can be older.
-If no newer version is allowed, `tfpal update` writes the same content as `tfpal lock`. So it exits with 0 under the same conditions as `tfpal lock`, i.e. if `.terraform.lock.hcl` is already up to date.
+With `--max-update minor` or `patch`, `tfpal update` selects the latest candidate in the range instead (see [Limiting the update by --max-update](#limiting-the-update-by---max-update)), so it can select a version different from `tfpal lock`.
+If the versions in `.terraform.lock.hcl` are candidates and no newer version is allowed (in the range of `--max-update`), `tfpal update` writes the same content as `tfpal lock`. So it exits with 0 under the same conditions as `tfpal lock`, i.e. if `.terraform.lock.hcl` is already up to date.
 
 By default, all the providers which the configuration and the state require are updated. To update only some of them, see [Selecting the providers to update](#selecting-the-providers-to-update).
 `tfpal update` doesn't change the version constraints: update them in the configuration to go beyond them.
 
 The rest is the same as `tfpal lock`: how tfpal lists the providers (which needs the credentials of the backend), the lock file without providers, symbolic links, and the cleanup.
-Without `--include` and `--exclude`, `tfpal update` doesn't read the versions in the existing `.terraform.lock.hcl`, so a lock file which can't be parsed (e.g. with conflict markers) is regenerated without a warning.
-With them, it reads the lock file to keep the versions of the providers which aren't selected. If the lock file can't be parsed, it warns and regenerates the lock file like `tfpal lock`, so all the providers get the latest candidates.
+Without `--include`, `--exclude`, and `--max-update minor` or `patch`, `tfpal update` doesn't read the versions in the existing `.terraform.lock.hcl`, so a lock file which can't be parsed (e.g. with conflict markers) is regenerated without a warning.
+With them, it reads the lock file to keep the versions of the providers which aren't selected and to get the base versions of `--max-update`. If the lock file can't be parsed, it warns and regenerates the lock file like `tfpal lock`, so all the providers get the latest candidates.
 `--terraform-command terragrunt` works as described in [Terragrunt](terragrunt.md).
 
 After `tfpal update`, run `terraform init -lockfile=readonly` (`terragrunt run -- init -input=false -lockfile=readonly` with Terragrunt), and don't run it if `tfpal update` exits with 1, as with `tfpal lock` (see [Security](security.md)).
@@ -50,7 +51,7 @@ tfpal update --include 'hashicorp/*' --exclude hashicorp/aws "$RUNNER_TEMP/tf-pr
 ```
 
 - A provider is selected if it matches any `--include` (or no `--include` is given) and doesn't match any `--exclude`
-- A selected provider gets the latest candidate
+- A selected provider gets the latest candidate (in the range of [--max-update](#limiting-the-update-by---max-update) if it is given)
 - A provider which isn't selected is handled like `tfpal lock`: the version in the existing `.terraform.lock.hcl` is kept if it is a candidate. Otherwise the latest candidate is selected
 - If no provider is selected, `tfpal update` writes the same content as `tfpal lock`
 - Builtin providers such as `terraform.io/builtin/terraform` aren't written to `.terraform.lock.hcl`, so the patterns don't affect them
@@ -72,6 +73,54 @@ These are errors, and tfpal exits with 1 before processing any directory:
 
 After processing the directories, tfpal warns about each pattern which matches no provider required by the directories whose providers were listed, because it may be a typo. The exit code doesn't change.
 It doesn't warn if no directory's providers were listed or if tfpal is interrupted by SIGINT or SIGTERM.
+
+## Limiting the update by --max-update
+
+`--max-update` limits how far the selected providers move from the versions in the existing `.terraform.lock.hcl`.
+
+```sh
+# Don't update major versions
+tfpal update --max-update minor "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
+# Update only patch versions
+tfpal update --max-update patch "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
+```
+
+- `major` (the default): no limit
+- `minor`: the latest candidate with the same major version as the version in `.terraform.lock.hcl`
+- `patch`: the latest candidate with the same major and minor versions as the version in `.terraform.lock.hcl`
+
+The values are case sensitive. Other values, including an empty value, are errors, and tfpal exits with 1 before processing any directory. This prevents an empty variable such as `--max-update "$LEVEL"` from removing the limit.
+There is no environment variable.
+
+The version in `.terraform.lock.hcl` is the base version:
+
+- If the base version is a candidate, it is in the range itself, so `tfpal update` never selects an older version. If no newer candidate is in the range, the base version is kept
+- If the base version isn't a candidate (it was removed from the allow list or doesn't satisfy the version constraints), the latest candidate in the range is selected even if it is older than the base version
+- If no candidate is in the range, the latest candidate is selected beyond the range, as `tfpal lock` does. This happens, for example, if you change the version constraint to `~> 6.0` while `.terraform.lock.hcl` has `5.99.0`
+- A provider without the base version (no `.terraform.lock.hcl`, the provider isn't in it, or it can't be parsed) gets the latest candidate
+- Versions are compared by the numbers as they are. `0.x` versions aren't special: `0.1.0` to `0.2.0` is a minor update
+
+For example, if the allow list has `5.99.0`, `5.99.1`, `5.100.0`, `6.0.0`, and `6.1.0` and all of them satisfy the version constraints:
+
+| `.terraform.lock.hcl` | `major` | `minor` | `patch` |
+|---|---|---|---|
+| `5.99.0` | `6.1.0` | `5.100.0` | `5.99.1` |
+| `5.100.0` | `6.1.0` | `5.100.0` | `5.100.0` |
+| `5.99.2` (not allowed) | `6.1.0` | `5.100.0` | `5.99.1` |
+| `5.98.0` (not allowed) | `6.1.0` | `5.100.0` | `6.1.0` |
+| none | `6.1.0` | `6.1.0` | `6.1.0` |
+
+If the base version of a selected provider isn't a candidate, tfpal warns about it with the reason and the selected version, and says whether the selected version is beyond the range, because the result isn't a simple update from the base version. The exit code doesn't change.
+It doesn't warn about the providers which `--include` and `--exclude` don't select, nor about a directory which fails.
+
+`--max-update` applies to the providers which `--include` and `--exclude` select.
+To use different limits for different providers, run `tfpal update` for each group of providers. A later run keeps the versions which the earlier run wrote for the providers which it doesn't select.
+
+```sh
+# Update the AWS provider up to minor versions, and the other providers up to major versions
+tfpal update --include hashicorp/aws --max-update minor "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
+tfpal update --exclude hashicorp/aws "$RUNNER_TEMP/tf-provider-allowlist-lock.yaml"
+```
 
 ## Lock files shared by symbolic links
 
@@ -122,6 +171,7 @@ The pull request runs `tfpal lock` and `terraform init -lockfile=readonly` as us
 ```
 
 - To create a pull request per provider, run the job per provider with `--include`, e.g. by a matrix, and use a branch per provider
+- To merge minor and patch updates regularly and review major updates separately, run the job with `--max-update minor`, and run it without `--max-update` in another job or less often
 - Decide whether to commit by `git diff`, not by the exit code, because lock files shared by symbolic links with different version constraints can make the exit code 3 without changes
 - Add only `.terraform.lock.hcl` of the directories you ran `tfpal update` in. With Terragrunt, `dependency` blocks can change `.terraform.lock.hcl` of the dependencies without the allow list. Don't commit them (see [Terragrunt](terragrunt.md#dependency-blocks))
 - A commit pushed with `GITHUB_TOKEN` doesn't trigger workflows. Push it with a GitHub App token, for example, so that the pull request runs `tfpal lock` and `terraform init -lockfile=readonly`

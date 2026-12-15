@@ -15,7 +15,7 @@ The first argument is the path to `tf-provider-allowlist-lock.yaml` (`-` reads s
 
 By default, tfpal lists the providers required by the configuration (including child modules and test files) and the state, selects the allowed versions which satisfy the version constraints, and writes `.terraform.lock.hcl` if it differs.
 If the version in the existing `.terraform.lock.hcl` is a candidate, it is kept. Otherwise the latest candidate is selected.
-So a new version added to the allow list isn't used until you run [tfpal update](update.md), which selects the latest candidate whatever the existing `.terraform.lock.hcl` has. `tfpal update --include` and `--exclude` select the providers to update.
+So a new version added to the allow list isn't used until you run [tfpal update](update.md), which selects the latest candidate whatever the existing `.terraform.lock.hcl` has. `tfpal update --include` and `--exclude` select the providers to update, and `--max-update` limits the update to minor or patch updates.
 
 Like `terraform init`, tfpal doesn't create `.terraform.lock.hcl` if no provider is required (builtin providers such as `terraform.io/builtin/terraform` of `terraform_remote_state` aren't counted). It exits with 0.
 If `.terraform.lock.hcl` exists, it is kept and rewritten to contain no provider, as `terraform init` does.
