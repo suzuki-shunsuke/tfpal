@@ -33,7 +33,7 @@ jobs:
         env:
           AQUA_GITHUB_TOKEN: ${{github.token}}
       - run: go install ./cmd/tfpal
-      # Run generate, lock, lock --check, and terraform init -lockfile=readonly
+      # Run generate, lock, lock --check, update, and terraform init -lockfile=readonly
       # with terraform, tofu, and Terraform v1.15.6 against the real registries.
       - run: bash scripts/integration-test.sh
         env:

@@ -122,6 +122,20 @@ EOF
   cp .terraform.lock.hcl "$WORK/lock.hcl"
   echo "::endgroup::"
 
+  echo "::group::$tf: update updates the version which lock keeps"
+  sed -i 's/"~> 3.2"/"3.2.3"/' main.tf
+  expect_exit 3 "$TFPAL" lock "$central"
+  write_root
+  # lock keeps 3.2.3, which satisfies "~> 3.2", and only rewrites the constraints.
+  expect_exit 3 "$TFPAL" lock "$central"
+  grep -q 'version     = "3.2.3"' .terraform.lock.hcl || fail "lock must keep the version in the lock file"
+  expect_exit 3 "$TFPAL" update "$central"
+  assert_no_plugin_path
+  cmp .terraform.lock.hcl "$WORK/lock.hcl" || fail "update must select the latest allowed version"
+  expect_exit 0 "$TFPAL" update "$central"
+  expect_exit 0 "$tf" init -input=false -lockfile=readonly
+  echo "::endgroup::"
+
   echo "::group::$tf: --check passes a lock file whose version doesn't satisfy the constraints, and the readonly init fails"
   sed -i 's/"~> 3.2"/"3.2.3"/' main.tf
   expect_exit 0 "$TFPAL" lock --check "$central"
@@ -160,7 +174,7 @@ EOF
   if [ -e .terraform ]; then
     fail "--check must not create .terraform"
   fi
-  # The update mode initializes the backend, so it fails.
+  # tfpal lock without --check initializes the backend, so it fails.
   expect_exit 1 "$TFPAL" lock "$central"
   cmp .terraform.lock.hcl "$WORK/lock.hcl" || fail "the lock file must be restored"
   assert_no_plugin_path

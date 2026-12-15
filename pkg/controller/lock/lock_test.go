@@ -131,6 +131,32 @@ func initCreatingPluginPath(dir string, args []string, _ int) (*command.Result, 
 	return &command.Result{ExitCode: 1, Stderr: "Failed to query available provider packages"}, nil
 }
 
+// backendInitExecutor simulates Terraform such as v1.15.6, which installs providers before initializing the backend,
+// so `providers` fails first and tfpal initializes the backend with the allowed providers.
+func backendInitExecutor(t *testing.T) *fakeExecutor {
+	t.Helper()
+	initJSON := `{"@message":"Finding matching versions for provider: hashicorp/null, version_constraint: \"~> 3.2\""}`
+	return &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+		"init -input=false -json": func(dir string, args []string, n int) (*command.Result, error) {
+			r, err := initCreatingPluginPath(dir, args, n)
+			if r != nil {
+				r.Stdout = initJSON
+			}
+			return r, err
+		},
+		"init -input=false -lockfile=readonly": func(string, []string, int) (*command.Result, error) {
+			return &command.Result{}, nil
+		},
+		"init": initCreatingPluginPath,
+		"providers": func(_ string, _ []string, n int) (*command.Result, error) {
+			if n == 1 {
+				return &command.Result{ExitCode: 1, Stderr: "Backend initialization required"}, nil
+			}
+			return &command.Result{Stdout: providersOutput}, nil
+		},
+	}}
+}
+
 func newController(t *testing.T, exec command.Executor) (*lock.Controller, string) {
 	t.Helper()
 	tempDir := t.TempDir()
@@ -563,26 +589,7 @@ func TestRun_update(t *testing.T) { //nolint:funlen,maintidx,gocognit,cyclop,goc
 	t.Run("initializes the backend with the allowed providers if providers fails with Terraform", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		initJSON := `{"@message":"Finding matching versions for provider: hashicorp/null, version_constraint: \"~> 3.2\""}`
-		exec := &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
-			"init -input=false -json": func(dir string, args []string, n int) (*command.Result, error) {
-				r, err := initCreatingPluginPath(dir, args, n)
-				if r != nil {
-					r.Stdout = initJSON
-				}
-				return r, err
-			},
-			"init -input=false -lockfile=readonly": func(string, []string, int) (*command.Result, error) {
-				return &command.Result{}, nil
-			},
-			"init": initCreatingPluginPath,
-			"providers": func(_ string, _ []string, n int) (*command.Result, error) {
-				if n == 1 {
-					return &command.Result{ExitCode: 1, Stderr: "Backend initialization required"}, nil
-				}
-				return &command.Result{Stdout: providersOutput}, nil
-			},
-		}}
+		exec := backendInitExecutor(t)
 		ctrl, tempDir := newController(t, exec)
 		results := ctrl.Run(t.Context(), newParam(dir))
 		if !results[0].Updated || len(results[0].Errors) != 0 {
@@ -779,10 +786,10 @@ func TestRun_brokenSymlink(t *testing.T) { //nolint:funlen
 		},
 	}
 	for _, tt := range tests {
-		for _, check := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s check=%v", tt.name, check), func(t *testing.T) {
+		for _, mode := range []string{"lock", "check", "update"} {
+			t.Run(fmt.Sprintf("%s %s", tt.name, mode), func(t *testing.T) {
 				t.Parallel()
-				tt.run(t, check)
+				tt.run(t, mode)
 			})
 		}
 	}
@@ -798,7 +805,8 @@ type brokenSymlinkTest struct {
 	wantErr string
 }
 
-func (tt *brokenSymlinkTest) run(t *testing.T, check bool) {
+// run runs the test. mode is lock, check (tfpal lock --check), or update (tfpal update).
+func (tt *brokenSymlinkTest) run(t *testing.T, mode string) {
 	t.Helper()
 	dir := t.TempDir()
 	target := tt.setup(t, dir)
@@ -812,10 +820,15 @@ func (tt *brokenSymlinkTest) run(t *testing.T, check bool) {
 	exec := &fakeExecutor{t: t}
 	ctrl, tempDir := newController(t, exec)
 	param := newParam(dir)
-	param.Check = check
+	param.Check = mode == "check"
+	param.Upgrade = mode == "update"
 	results := ctrl.Run(t.Context(), param)
 	lockFile := filepath.Join(dir, ".terraform.lock.hcl")
-	tt.assertErrors(t, results[0], lockFile, target)
+	command := "tfpal lock"
+	if param.Upgrade {
+		command = "tfpal update"
+	}
+	tt.assertErrors(t, results[0], lockFile, target, command)
 	if results[0].Updated {
 		t.Fatal("the lock file must not be updated")
 	}
@@ -832,7 +845,8 @@ func (tt *brokenSymlinkTest) run(t *testing.T, check bool) {
 	}
 }
 
-func (tt *brokenSymlinkTest) assertErrors(t *testing.T, result *lock.DirResult, lockFile, target string) {
+// assertErrors asserts the errors. command is the tfpal command which the error tells to run again.
+func (tt *brokenSymlinkTest) assertErrors(t *testing.T, result *lock.DirResult, lockFile, target, command string) {
 	t.Helper()
 	if tt.wantErr != "" {
 		if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], tt.wantErr) {
@@ -841,7 +855,7 @@ func (tt *brokenSymlinkTest) assertErrors(t *testing.T, result *lock.DirResult, 
 		return
 	}
 	wantErrs := []string{lockFile + " is a symbolic link to " + target +
-		", but no file exists at the end of the link. Fix the symbolic link, or remove it and run tfpal lock again"}
+		", but no file exists at the end of the link. Fix the symbolic link, or remove it and run " + command + " again"}
 	if diff := cmp.Diff(wantErrs, result.Errors); diff != "" {
 		t.Fatalf("unexpected errors (-want +got):\n%s", diff)
 	}
@@ -879,4 +893,115 @@ func symlink(t *testing.T, target, dir string) string {
 		t.Fatal(err)
 	}
 	return target
+}
+
+// TestRun_upgrade tests tfpal update, which selects the latest allowed versions
+// regardless of the versions in the existing lock file.
+func TestRun_upgrade(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	const oldLock = `provider "registry.terraform.io/hashicorp/null" {
+  version = "3.2.3"
+  hashes = ["h1:323"]
+}
+`
+	providersHandlers := func(t *testing.T) *fakeExecutor {
+		t.Helper()
+		return &fakeExecutor{t: t, handlers: map[string]func(string, []string, int) (*command.Result, error){
+			"init": initCreatingPluginPath,
+			"providers": func(string, []string, int) (*command.Result, error) {
+				return &command.Result{Stdout: providersOutput}, nil
+			},
+		}}
+	}
+	tests := []struct {
+		name        string
+		current     string
+		wantUpdated bool
+	}{
+		{
+			name:        "updates the version in the existing lock file to the latest allowed version",
+			current:     oldLock,
+			wantUpdated: true,
+		},
+		{
+			name:    "keeps the lock file which has the latest allowed version",
+			current: expectedLock,
+		},
+		{
+			name:        "regenerates a lock file which can't be parsed",
+			current:     "<<<<<<< HEAD\n",
+			wantUpdated: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeLock(t, dir, tt.current)
+			ctrl, tempDir := newController(t, providersHandlers(t))
+			param := newParam(dir)
+			param.Upgrade = true
+			results := ctrl.Run(t.Context(), param)
+			if len(results[0].Errors) != 0 || results[0].Updated != tt.wantUpdated {
+				t.Fatalf("unexpected result: %+v", results[0])
+			}
+			got, _ := readLock(t, dir)
+			if got != expectedLock {
+				t.Fatalf("unexpected lock file: %s", got)
+			}
+			assertCleaned(t, dir, tempDir)
+		})
+	}
+
+	t.Run("tfpal lock keeps the version which tfpal update updates", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeLock(t, dir, oldLock)
+		ctrl, _ := newController(t, providersHandlers(t))
+		results := ctrl.Run(t.Context(), newParam(dir))
+		if len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		got, _ := readLock(t, dir)
+		if !strings.Contains(got, `version     = "3.2.3"`) {
+			t.Fatalf("unexpected lock file: %s", got)
+		}
+	})
+
+	t.Run("selects the latest allowed version when initializing the backend with the allowed providers", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeLock(t, dir, oldLock)
+		exec := backendInitExecutor(t)
+		ctrl, tempDir := newController(t, exec)
+		param := newParam(dir)
+		param.Upgrade = true
+		results := ctrl.Run(t.Context(), param)
+		if !results[0].Updated || len(results[0].Errors) != 0 {
+			t.Fatalf("unexpected result: %+v", results[0])
+		}
+		assertReadonlyInitLock(t, exec, expectedLock)
+		got, _ := readLock(t, dir)
+		if got != expectedLock {
+			t.Fatalf("unexpected lock file: %s", got)
+		}
+		assertCleaned(t, dir, tempDir)
+	})
+}
+
+// assertReadonlyInitLock asserts that the readonly init runs with the lock file want.
+func assertReadonlyInitLock(t *testing.T, exec *fakeExecutor, want string) {
+	t.Helper()
+	readonly := false
+	for _, c := range exec.calls {
+		if strings.Contains(strings.Join(c.args, " "), "-lockfile=readonly") {
+			readonly = true
+			if c.lock != want {
+				t.Errorf("the readonly init must run with the lock file %q, but got %q", want, c.lock)
+			}
+		}
+	}
+	if !readonly {
+		t.Fatal("the readonly init must run")
+	}
 }

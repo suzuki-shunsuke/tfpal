@@ -31,6 +31,9 @@ type Param struct {
 	TFCommand string
 	// Check only checks .terraform.lock.hcl without running terraform.
 	Check bool
+	// Upgrade selects the latest allowed version of each provider regardless of the versions in the existing .terraform.lock.hcl.
+	// It is set by tfpal update. It isn't used if Check is true.
+	Upgrade bool
 	// Lock is the central provider allowlist lock file.
 	Lock *allowlist.LockFile
 	// LockName is the name of the central provider allowlist lock file, used in messages.
@@ -49,6 +52,14 @@ type DirResult struct {
 	Errors   []string `json:"errors"`
 	// Title describes Errors in the text output.
 	Title string `json:"-"`
+}
+
+// command returns the tfpal command running the controller, used in messages.
+func (p *Param) command() string {
+	if p.Upgrade {
+		return "tfpal update"
+	}
+	return "tfpal lock"
 }
 
 // Controller generates and checks .terraform.lock.hcl.
@@ -76,7 +87,7 @@ func (c *Controller) Run(ctx context.Context, param *Param) []*DirResult {
 		if param.Check {
 			c.check(param, result)
 		} else {
-			c.update(ctx, param, result)
+			c.generate(ctx, param, result)
 		}
 		results = append(results, result)
 	}
@@ -90,6 +101,8 @@ type brokenSymlinkError struct {
 	path string
 	// target is the content of the symbolic link. It is empty if it can't be read.
 	target string
+	// command is the tfpal command to run again, e.g. "tfpal lock".
+	command string
 }
 
 func (e *brokenSymlinkError) Error() string {
@@ -97,7 +110,7 @@ func (e *brokenSymlinkError) Error() string {
 	if e.target != "" {
 		link += " to " + e.target
 	}
-	return fmt.Sprintf("%s is %s, but no file exists at the end of the link. Fix the symbolic link, or remove it and run tfpal lock again", e.path, link)
+	return fmt.Sprintf("%s is %s, but no file exists at the end of the link. Fix the symbolic link, or remove it and run %s again", e.path, link, e.command)
 }
 
 // readFile reads the lock file.
@@ -137,8 +150,10 @@ func checkBrokenSymlink(p string, readErr error) error {
 }
 
 // readErrorMessage returns the error message of readFile.
-func readErrorMessage(p string, err error) string {
+// command is the tfpal command which the message tells to run again.
+func readErrorMessage(p, command string, err error) string {
 	if bErr, ok := errors.AsType[*brokenSymlinkError](err); ok {
+		bErr.command = command
 		return bErr.Error()
 	}
 	return fmt.Sprintf("read %s: %s", p, err)
@@ -149,7 +164,7 @@ func readErrorMessage(p string, err error) string {
 func (c *Controller) check(param *Param, result *DirResult) {
 	content, exists, err := readFile(result.LockFile)
 	if err != nil {
-		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, err))
+		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, param.command(), err))
 		return
 	}
 	if !exists {
@@ -171,15 +186,17 @@ func (c *Controller) check(param *Param, result *DirResult) {
 	c.Logger.Info(result.LockFile+" satisfies the provider allowlist", "allowlist_lock_file", param.LockName)
 }
 
-// update generates .terraform.lock.hcl from the central lock file and the requirements of the configuration and the state.
-func (c *Controller) update(ctx context.Context, param *Param, result *DirResult) {
+// generate generates .terraform.lock.hcl from the central lock file and the requirements of the configuration and the state.
+// It is run by tfpal lock without --check and by tfpal update.
+func (c *Controller) generate(ctx context.Context, param *Param, result *DirResult) {
 	current, exists, err := readFile(result.LockFile)
 	if err != nil {
-		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, err))
+		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, param.command(), err))
 		return
 	}
+	// existing keeps the selected versions. tfpal update doesn't keep them, so it doesn't parse the lock file.
 	var existing []*allowlist.LockedHCLProvider
-	if exists {
+	if exists && !param.Upgrade {
 		existing = c.parseExisting(current, result.LockFile)
 	}
 	lr := &lister{

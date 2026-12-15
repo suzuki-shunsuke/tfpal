@@ -1,10 +1,11 @@
 ---
-description: "`tfpal lock --terraform-command terragrunt`: generating .terraform.lock.hcl of Terragrunt units, how tfpal detects whether Terragrunt runs Terraform or OpenTofu, the readonly init through Terragrunt, `dependency` blocks, and the premises specific to Terragrunt. Use when using tfpal with Terragrunt or when lock fails with Terragrunt."
+description: "`tfpal lock --terraform-command terragrunt` and `tfpal update --terraform-command terragrunt`: generating .terraform.lock.hcl of Terragrunt units, how tfpal detects whether Terragrunt runs Terraform or OpenTofu, the readonly init through Terragrunt, `dependency` blocks, and the premises specific to Terragrunt. Use when using tfpal with Terragrunt or when lock or update fails with Terragrunt."
 ---
 
 # Terragrunt
 
 `tfpal lock` supports [Terragrunt](https://terragrunt.gruntwork.io/) units with `--terraform-command terragrunt`.
+[tfpal update](update.md) does too, in the same way as `tfpal lock` described here.
 `tfpal generate` and `tfpal migrate` don't: run them with `terraform` or `tofu`.
 Terragrunt v0.73.0 or later is required, because tfpal uses `terragrunt run`.
 Terragrunt v0.74.0 to v0.77.21 require `TG_EXPERIMENT=cli-redesign` for `terragrunt run`.
@@ -64,7 +65,7 @@ Terragrunt runs `init` without `-lockfile=readonly` automatically if it thinks t
 If a unit has `dependency` blocks, Terragrunt runs `init` and `output` in the units of the dependencies to read their outputs.
 tfpal doesn't run `init` with `--no-auto-init`, so that Terragrunt can do this.
 This `init` isn't restricted by tfpal: it uses `.terraform.lock.hcl` of the dependency, installs providers which aren't in it, and adds them to `.terraform.lock.hcl` of the dependency (or creates it).
-So `tfpal lock` in a unit can change `.terraform.lock.hcl` of its dependencies. Don't commit those changes: commit only `.terraform.lock.hcl` of the units you ran `tfpal lock` in.
+So `tfpal lock` and `tfpal update` in a unit can change `.terraform.lock.hcl` of its dependencies. Don't commit those changes: commit only `.terraform.lock.hcl` of the units you ran `tfpal lock` or `tfpal update` in.
 Terragrunt does the same in `terragrunt plan` of the unit, regardless of tfpal.
 So enable tfpal in the dependencies too, so that their `.terraform.lock.hcl` are generated from the allow list.
 `mock_outputs` doesn't avoid this, because Terragrunt still runs `output` in the dependency.
