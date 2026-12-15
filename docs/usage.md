@@ -7,7 +7,7 @@ description: "The commands, the common flags and environment variables (`--terra
 ```
 tfpal generate [flags]
 tfpal lock [--check] [flags] <allowlist-lock-file> [dir ...]
-tfpal update [--include <pattern>]... [--exclude <pattern>]... [flags] <allowlist-lock-file> [dir ...]
+tfpal update [--include <pattern>]... [--exclude <pattern>]... [--max-update <major|minor|patch>] [flags] <allowlist-lock-file> [dir ...]
 tfpal migrate [flags] [dir ...]
 tfpal docs list
 tfpal docs show <name>
@@ -22,7 +22,7 @@ Common flags of `generate`, `lock`, `update`, and `migrate`:
 - `--output` (`TFPAL_OUTPUT`): `text` (default) or `json`. `json` outputs the result to stdout as JSON
 - `--log-level` (`TFPAL_LOG_LEVEL`): the log level
 
-`tfpal update` also has `--include` and `--exclude`, which select the providers to update (see [tfpal update](update.md#selecting-the-providers-to-update)). They have no environment variables.
+`tfpal update` also has `--include` and `--exclude`, which select the providers to update (see [tfpal update](update.md#selecting-the-providers-to-update)), and `--max-update`, which limits the update to minor or patch updates (see [tfpal update](update.md#limiting-the-update-by---max-update)). They have no environment variables.
 
 Logs and the output of terraform are written to stderr.
 The output of the `init` commands which `tfpal lock` and `tfpal update` run to list providers is written only at the debug level (see [tfpal lock](lock.md)).

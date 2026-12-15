@@ -22,8 +22,8 @@ type lister struct {
 	lockFile string
 	// exists is true if .terraform.lock.hcl exists.
 	exists bool
-	// existing is the parsed providers of the existing .terraform.lock.hcl.
-	existing  []*allowlist.LockedHCLProvider
+	// selection is how the versions are selected from the existing .terraform.lock.hcl.
+	selection *allowlist.Selection
 	pluginDir string
 	// downloadDir is the temporary directory passed to Terragrunt's --download-dir.
 	// It is an absolute path in .terragrunt-cache of the directory.
@@ -361,7 +361,8 @@ func (lr *lister) initBackendWithAllowedProviders(ctx context.Context) (string, 
 	if err := lr.removePluginPath(); err != nil {
 		return "", []string{err.Error()}
 	}
-	providers, errs := allowlist.CheckRequirements(allowlist.ParseInitJSON(jsonResult.Stdout), lr.param.Lock, lr.existing)
+	// The reports of --max-update are discarded here. generate warns about them once.
+	providers, _, errs := allowlist.SelectVersions(allowlist.ParseInitJSON(jsonResult.Stdout), lr.param.Lock, lr.selection)
 	if len(errs) > 0 {
 		lr.title = allowlistErrorTitle(lr.dir, lr.param.LockName)
 		return "", errs
