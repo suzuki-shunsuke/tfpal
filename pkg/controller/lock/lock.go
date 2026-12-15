@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/suzuki-shunsuke/tfpal/pkg/allowlist"
 	"github.com/suzuki-shunsuke/tfpal/pkg/command"
@@ -34,6 +35,10 @@ type Param struct {
 	// Upgrade selects the latest allowed version of each provider regardless of the versions in the existing .terraform.lock.hcl.
 	// It is set by tfpal update. It isn't used if Check is true.
 	Upgrade bool
+	// Filter selects the providers which tfpal update updates. nil means all providers.
+	// The other providers keep the versions in the existing .terraform.lock.hcl like tfpal lock.
+	// It is used only if Upgrade is true.
+	Filter *ProviderFilter
 	// Lock is the central provider allowlist lock file.
 	Lock *allowlist.LockFile
 	// LockName is the name of the central provider allowlist lock file, used in messages.
@@ -194,11 +199,7 @@ func (c *Controller) generate(ctx context.Context, param *Param, result *DirResu
 		result.Errors = append(result.Errors, readErrorMessage(result.LockFile, param.command(), err))
 		return
 	}
-	// existing keeps the selected versions. tfpal update doesn't keep them, so it doesn't parse the lock file.
-	var existing []*allowlist.LockedHCLProvider
-	if exists && !param.Upgrade {
-		existing = c.parseExisting(current, result.LockFile)
-	}
+	existing := c.existingVersions(param, current, result.LockFile, exists)
 	lr := &lister{
 		ctrl:     c,
 		param:    param,
@@ -217,6 +218,9 @@ func (c *Controller) generate(ctx context.Context, param *Param, result *DirResu
 		result.Errors = append(result.Errors, errs...)
 		return
 	}
+	if param.Upgrade && param.Filter != nil {
+		param.Filter.Record(requiredProviders(requirements))
+	}
 	providers, errs := allowlist.CheckRequirements(requirements, param.Lock, existing)
 	if len(errs) > 0 {
 		result.Title = allowlistErrorTitle(result.Dir, param.LockName)
@@ -224,6 +228,34 @@ func (c *Controller) generate(ctx context.Context, param *Param, result *DirResu
 		return
 	}
 	c.write(param, result, lr.tool, providers, current, exists)
+}
+
+// existingVersions returns the providers in the existing lock file whose versions are kept.
+// tfpal lock keeps all of them.
+// tfpal update keeps none of them, so it doesn't parse the lock file,
+// except the providers which --include and --exclude don't select.
+func (c *Controller) existingVersions(param *Param, current, lockFile string, exists bool) []*allowlist.LockedHCLProvider {
+	if !exists || (param.Upgrade && param.Filter == nil) {
+		return nil
+	}
+	existing := c.parseExisting(current, lockFile)
+	if !param.Upgrade {
+		return existing
+	}
+	return slices.DeleteFunc(existing, func(p *allowlist.LockedHCLProvider) bool {
+		return param.Filter.Selected(p.Provider)
+	})
+}
+
+// requiredProviders returns the addresses of the required providers except builtin providers.
+func requiredProviders(requirements []*allowlist.Requirement) []string {
+	addresses := make([]string, 0, len(requirements))
+	for _, r := range requirements {
+		if !allowlist.IsBuiltin(r.Provider) {
+			addresses = append(addresses, r.Provider)
+		}
+	}
+	return addresses
 }
 
 // parseExisting parses the existing lock file.

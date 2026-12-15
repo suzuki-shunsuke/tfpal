@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/suzuki-shunsuke/cobra-util/cobrautil"
@@ -77,6 +78,9 @@ Exit codes:
 type lockMode struct {
 	check   bool
 	upgrade bool
+	// include and exclude are the values of --include and --exclude of tfpal update.
+	include []string
+	exclude []string
 	// usage is the usage of the command shown when the path to tf-provider-allowlist-lock.yaml isn't passed.
 	usage string
 }
@@ -122,6 +126,10 @@ func lockParam(args []string, cf *commonFlags, mode *lockMode, logger *slogutil.
 	if err != nil {
 		return nil, err //nolint:wrapcheck
 	}
+	filter, err := mode.filter()
+	if err != nil {
+		return nil, err
+	}
 	dirs := args[1:]
 	if len(dirs) == 0 {
 		dirs = []string{"."}
@@ -130,11 +138,45 @@ func lockParam(args []string, cf *commonFlags, mode *lockMode, logger *slogutil.
 		TFCommand: cf.tfCommand,
 		Check:     mode.check,
 		Upgrade:   mode.upgrade,
+		Filter:    filter,
 		Lock:      lockFile,
 		LockName:  lockName,
 		Dirs:      dirs,
 		Getenv:    env.Getenv,
 	}, nil
+}
+
+// filter returns the filter of --include and --exclude. It returns nil if neither is given.
+func (m *lockMode) filter() (*lock.ProviderFilter, error) {
+	if len(m.include) == 0 && len(m.exclude) == 0 {
+		return nil, nil //nolint:nilnil
+	}
+	include, err := splitPatterns("--include", m.include)
+	if err != nil {
+		return nil, err
+	}
+	exclude, err := splitPatterns("--exclude", m.exclude)
+	if err != nil {
+		return nil, err
+	}
+	return lock.NewProviderFilter(include, exclude) //nolint:wrapcheck
+}
+
+// splitPatterns splits the values of a flag by commas and trims the spaces around each pattern.
+// An empty value and an empty pattern are errors,
+// so that an empty variable such as --include "$PROVIDER" doesn't update all providers.
+func splitPatterns(flag string, values []string) ([]string, error) {
+	var patterns []string
+	for _, v := range values {
+		for p := range strings.SplitSeq(v, ",") {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				return nil, fmt.Errorf("%s has an empty pattern: %q", flag, v)
+			}
+			patterns = append(patterns, p)
+		}
+	}
+	return patterns, nil
 }
 
 func validateLockTFCommand(tfCommand string) error {
@@ -155,6 +197,14 @@ func runLock(ctx context.Context, args []string, cf *commonFlags, mode *lockMode
 	result.Directories = ctrl.Run(ctx, param)
 	if ctx.Err() != nil {
 		result.Errors = append(result.Errors, "canceled: "+ctx.Err().Error())
+		return result
+	}
+	if param.Upgrade && param.Filter != nil {
+		// A pattern which matches no provider is likely a typo.
+		// It isn't an error, because the providers depend on the directories.
+		for _, p := range param.Filter.Unmatched() {
+			logger.Warn("the pattern matches no provider required by the directories", "pattern", p)
+		}
 	}
 	return result
 }
