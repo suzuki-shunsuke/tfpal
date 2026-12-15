@@ -15,6 +15,7 @@ The first argument is the path to `tf-provider-allowlist-lock.yaml` (`-` reads s
 
 By default, tfpal lists the providers required by the configuration (including child modules and test files) and the state, selects the allowed versions which satisfy the version constraints, and writes `.terraform.lock.hcl` if it differs.
 If the version in the existing `.terraform.lock.hcl` is a candidate, it is kept. Otherwise the latest candidate is selected.
+So a new version added to the allow list isn't used until you run [tfpal update](update.md), which selects the latest candidate whatever the existing `.terraform.lock.hcl` has.
 
 Like `terraform init`, tfpal doesn't create `.terraform.lock.hcl` if no provider is required (builtin providers such as `terraform.io/builtin/terraform` of `terraform_remote_state` aren't counted). It exits with 0.
 If `.terraform.lock.hcl` exists, it is kept and rewritten to contain no provider, as `terraform init` does.
@@ -30,7 +31,7 @@ Whatever the result is, including SIGINT and SIGTERM, tfpal restores `.terraform
 
 `.terraform.lock.hcl` can be a symbolic link, e.g. to share a lock file among directories.
 A symbolic link to a file is kept, and the file at the end of the link is updated.
-If no file exists at the end of the link, tfpal fails in the directory without running terraform and changes nothing, with or without `--check`: fix the symbolic link, or remove it and run `tfpal lock` again.
+If no file exists at the end of the link, tfpal fails in the directory without running terraform and changes nothing, with or without `--check`: fix the symbolic link, or remove it and run `tfpal lock` again. `tfpal update` fails in the same way: then run `tfpal update` again.
 
 With `--terraform-command terragrunt`, tfpal runs these commands through `terragrunt run`. See [Terragrunt](terragrunt.md).
 
@@ -49,4 +50,4 @@ If providers are required, the following `terraform init -lockfile=readonly` dow
 `--check` doesn't check whether the versions satisfy the version constraints and whether `.terraform.lock.hcl` has all required providers. `terraform init -lockfile=readonly` after it detects them.
 So always run `terraform init -lockfile=readonly` after `tfpal lock --check`. Without `-lockfile=readonly`, `terraform init` installs providers which aren't in the lock file from the registry, which bypasses the allow list.
 
-The default is the update mode, not `--check`, so that forgetting the flag doesn't miss what the update mode detects. If you forget `--check` in apply, `tfpal lock` rewrites `.terraform.lock.hcl` and exits with 3 unless it is exactly up to date, which stops the job.
+Without `--check`, `tfpal lock` generates `.terraform.lock.hcl`. This is the default, not `--check`, so that forgetting the flag doesn't miss what the generation detects. If you forget `--check` in apply, `tfpal lock` rewrites `.terraform.lock.hcl` and exits with 3 unless it is exactly up to date, which stops the job.

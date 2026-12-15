@@ -230,6 +230,99 @@ func TestLock(t *testing.T) { //nolint:funlen,gocognit,cyclop
 	})
 }
 
+// rangeExecutor answers `providers` with the version constraint "~> 3.2".
+type rangeExecutor struct{}
+
+func (rangeExecutor) Exec(_ context.Context, _ string, param *command.Param) (*command.Result, error) {
+	if param.Args[0] == "providers" {
+		return &command.Result{Stdout: "Providers required by configuration:\n.\n└── provider[registry.terraform.io/hashicorp/null] ~> 3.2\n"}, nil
+	}
+	return &command.Result{ExitCode: 1}, nil
+}
+
+// centralLockTwoVersions allows 3.2.3 and 3.2.4.
+const centralLockTwoVersions = centralLock + `      - version: "3.2.4"
+        zh:
+          - "zh:b"
+        h1:
+          linux_amd64: "h1:b"
+`
+
+func TestUpdate(t *testing.T) { //nolint:funlen,cyclop
+	t.Parallel()
+	oldLock := strings.ReplaceAll(okLockHCL, `constraints = "3.2.3"`, `constraints = "~> 3.2"`)
+	newLock := strings.NewReplacer(`version     = "3.2.3"`, `version     = "3.2.4"`, `"h1:a"`, `"h1:b"`, `"zh:a"`, `"zh:b"`).Replace(oldLock)
+
+	t.Run("updates the lock file to the latest allowed version and exits with 3", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLockTwoVersions)
+		lockFile := filepath.Join(dir, ".terraform.lock.hcl")
+		writeFile(t, lockFile, oldLock)
+		te := &testEnv{executor: rangeExecutor{}}
+		// tfpal lock keeps the version
+		if _, _, err := runCommand(t, te, "lock", lockYAML, dir); err != nil {
+			t.Fatal(err)
+		}
+		stdout, _, err := runCommand(t, te, "update", "--output", "json", lockYAML, dir)
+		if exitCode(err) != ExitCodeUpdated {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := map[string]any{
+			"errors": []any{},
+			"directories": []any{
+				map[string]any{"dir": dir, "lock_file": lockFile, "updated": true, "errors": []any{}},
+			},
+		}
+		got := map[string]any{}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Fatal(diff)
+		}
+		b, rerr := os.ReadFile(lockFile)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if diff := cmp.Diff(newLock, string(b)); diff != "" {
+			t.Fatal(diff)
+		}
+		// up to date
+		if _, _, err := runCommand(t, te, "update", lockYAML, dir); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("requires the path to the lock YAML", func(t *testing.T) {
+		t.Parallel()
+		_, stderr, err := runCommand(t, &testEnv{}, "update")
+		if exitCode(err) != 1 || !strings.Contains(stderr, "is required: tfpal update <allowlist-lock-file> [dir ...]") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+
+	t.Run("rejects an invalid terraform command", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		lockYAML := filepath.Join(dir, "central.yaml")
+		writeFile(t, lockYAML, centralLock)
+		_, stderr, err := runCommand(t, &testEnv{}, "update", "--terraform-command", "terraform-ls", lockYAML, dir)
+		if exitCode(err) != 1 || !strings.Contains(stderr, "--terraform-command must be terraform, tofu, or terragrunt") {
+			t.Fatalf("unexpected result: %v %s", err, stderr)
+		}
+	})
+
+	t.Run("rejects --check", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := runCommand(t, &testEnv{}, "update", "--check", "x")
+		if err == nil || !strings.Contains(err.Error(), "unknown flag: --check") {
+			t.Fatalf("unexpected result: %v", err)
+		}
+	})
+}
+
 func TestGenerate(t *testing.T) {
 	t.Parallel()
 	t.Run("outputs errors as JSON", func(t *testing.T) {

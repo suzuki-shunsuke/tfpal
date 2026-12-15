@@ -1,5 +1,5 @@
 ---
-description: "The JSON output of `--output json` for generate, lock, and migrate: the fields, which ones are always output, and how to tell success from failure. Use when parsing tfpal's output in a script."
+description: "The JSON output of `--output json` for generate, lock, update, and migrate: the fields, which ones are always output, and how to tell success from failure. Use when parsing tfpal's output in a script."
 ---
 
 # JSON output
@@ -34,6 +34,8 @@ description: "The JSON output of `--output json` for generate, lock, and migrate
 - A directory succeeded if its `errors` is empty
 - tfpal outputs one JSON after parsing flags. If flags can't be parsed, or tfpal panics, JSON may not be output. Treat no JSON as a failure
 - Adding fields is a compatible change
+
+`tfpal update --output json` outputs the same JSON as `tfpal lock`.
 
 `tfpal migrate --output json`:
 

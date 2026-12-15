@@ -1,0 +1,55 @@
+package cli
+
+import (
+	"github.com/spf13/cobra"
+	"github.com/suzuki-shunsuke/cobra-util/cobrautil"
+	"github.com/suzuki-shunsuke/slog-util/slogutil"
+	"github.com/suzuki-shunsuke/tfpal/pkg/command"
+)
+
+func newUpdateCommand(logger *slogutil.Logger, env *cobrautil.Env, gf *globalFlags, executor command.Executor) *cobra.Command {
+	cf := &commonFlags{}
+	cmd := &cobra.Command{
+		Use:   "update <allowlist-lock-file> [dir ...]",
+		Short: "Update the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml",
+		Long: `Update the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml.
+
+This command is like 'terraform init -upgrade' for tfpal.
+It works like 'tfpal lock' without --check, except how it selects the versions:
+'tfpal lock' keeps the version in the existing .terraform.lock.hcl if it is allowed and satisfies the version constraints,
+while 'tfpal update' selects the latest allowed version which satisfies the version constraints,
+whatever versions the existing .terraform.lock.hcl has.
+
+The first argument is the path to tf-provider-allowlist-lock.yaml. "-" reads it from stdin.
+Pass the file got from a reviewed place, such as the default branch of the central repository.
+Don't pass the file in the checkout of a pull request, which the pull request can change.
+The other arguments are the directories to process. The default is the current directory.
+
+tfpal lists the providers required by the configuration and the state
+by running 'terraform init' with an empty plugin directory and 'terraform providers'.
+The backend is initialized, so the credentials of the backend are required.
+With --terraform-command terragrunt, tfpal runs these commands through 'terragrunt run' (see 'tfpal docs show terragrunt').
+
+Run 'terraform init -lockfile=readonly' after this command.
+With Terragrunt, run 'terragrunt run -- init -lockfile=readonly' instead.
+Don't run it if this command exits with 1.
+
+See 'tfpal docs show update' for details.
+
+Exit codes:
+  0: .terraform.lock.hcl is up to date,
+     or no provider is required and .terraform.lock.hcl isn't created
+  3: .terraform.lock.hcl is created or updated
+  1: other errors`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			if err := cf.validateOutput(); err != nil {
+				return err
+			}
+			mode := &lockMode{upgrade: true, usage: "tfpal update <allowlist-lock-file> [dir ...]"}
+			return outputLock(env, logger, gf, cf, runLock(c.Context(), args, cf, mode, logger, gf, env, executor))
+		},
+	}
+	cf.set(cmd.Flags(), "terraform, tofu, or terragrunt")
+	return cmd
+}

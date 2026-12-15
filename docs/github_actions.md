@@ -60,6 +60,8 @@ A commit pushed with `GITHUB_TOKEN` doesn't trigger workflows. Push it with a Gi
 
 If you pass multiple directories and some are updated while others fail, `tfpal lock` exits with 1, so the updates aren't committed in that run. They are made again after you fix the errors.
 
+To update `.terraform.lock.hcl` to the latest allowed versions by a workflow, see [tfpal update](update.md#github-actions).
+
 ## Apply and drift detection
 
 ```yaml

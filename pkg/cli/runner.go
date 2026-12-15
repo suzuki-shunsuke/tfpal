@@ -47,10 +47,11 @@ func newCommand(logger *slogutil.Logger, env *cobrautil.Env, executor command.Ex
 
   tfpal generate: generate tf-provider-allowlist-lock.yaml from tf-provider-allowlist.yaml
   tfpal lock: generate or check .terraform.lock.hcl from tf-provider-allowlist-lock.yaml
+  tfpal update: update the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml
   tfpal migrate: add the provider versions in existing .terraform.lock.hcl to tf-provider-allowlist.yaml and report lock files which the allow list would reject
   tfpal docs: list and output the documentation embedded in tfpal
 
-Run 'terraform init -lockfile=readonly' after 'tfpal lock'.
+Run 'terraform init -lockfile=readonly' after 'tfpal lock' and 'tfpal update'.
 See https://github.com/suzuki-shunsuke/tfpal for details.
 
 ` + docsCommand().Hint(),
@@ -63,6 +64,7 @@ See https://github.com/suzuki-shunsuke/tfpal for details.
 	cmd.AddCommand(
 		newGenerateCommand(logger, env, gf, executor),
 		newLockCommand(logger, env, gf, executor),
+		newUpdateCommand(logger, env, gf, executor),
 		newMigrateCommand(logger, env, gf, executor),
 		newDocsCommand(),
 	)
@@ -76,7 +78,7 @@ See https://github.com/suzuki-shunsuke/tfpal for details.
 	})
 }
 
-// commonFlags is the flags of generate, lock, and migrate.
+// commonFlags is the flags of generate, lock, update, and migrate.
 type commonFlags struct {
 	tfCommand string
 	output    string

@@ -36,6 +36,8 @@ The other arguments are the directories to process. The default is the current d
 By default, tfpal lists the providers required by the configuration and the state
 by running 'terraform init' with an empty plugin directory and 'terraform providers',
 selects the allowed versions, and updates .terraform.lock.hcl.
+If the version in the existing .terraform.lock.hcl is allowed and satisfies the version constraints, it is kept.
+To update the providers to the latest allowed versions, use 'tfpal update'.
 The backend is initialized, so the credentials of the backend are required.
 
 With --terraform-command terragrunt, tfpal runs these commands through 'terragrunt run'
@@ -61,16 +63,8 @@ Exit codes:
 			if err := cf.validateOutput(); err != nil {
 				return err
 			}
-			result := runLock(c.Context(), args, cf, check, logger, gf, env, executor)
-			hasError, updated := result.status()
-			if cf.output == outputJSON {
-				if err := writeJSON(env.Stdout, result); err != nil {
-					return err
-				}
-			} else {
-				result.print(env.Stderr)
-			}
-			return exitError(logger, gf, hasError, updated)
+			mode := &lockMode{check: check, usage: "tfpal lock [--check] <allowlist-lock-file> [dir ...]"}
+			return outputLock(env, logger, gf, cf, runLock(c.Context(), args, cf, mode, logger, gf, env, executor))
 		},
 	}
 	fs := cmd.Flags()
@@ -79,11 +73,32 @@ Exit codes:
 	return cmd
 }
 
-func lockParam(args []string, cf *commonFlags, check bool, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env) (*lock.Param, error) {
-	if len(args) == 0 {
-		return nil, errors.New("the path to tf-provider-allowlist-lock.yaml is required: tfpal lock [--check] <allowlist-lock-file> [dir ...]")
+// lockMode distinguishes tfpal lock, tfpal lock --check, and tfpal update, which share the implementation.
+type lockMode struct {
+	check   bool
+	upgrade bool
+	// usage is the usage of the command shown when the path to tf-provider-allowlist-lock.yaml isn't passed.
+	usage string
+}
+
+// outputLock outputs the result of tfpal lock or tfpal update and returns the error representing the exit code.
+func outputLock(env *cobrautil.Env, logger *slogutil.Logger, gf *globalFlags, cf *commonFlags, result *lockResult) error {
+	hasError, updated := result.status()
+	if cf.output == outputJSON {
+		if err := writeJSON(env.Stdout, result); err != nil {
+			return err
+		}
+	} else {
+		result.print(env.Stderr)
 	}
-	if !check {
+	return exitError(logger, gf, hasError, updated)
+}
+
+func lockParam(args []string, cf *commonFlags, mode *lockMode, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env) (*lock.Param, error) {
+	if len(args) == 0 {
+		return nil, errors.New("the path to tf-provider-allowlist-lock.yaml is required: " + mode.usage)
+	}
+	if !mode.check {
 		if err := validateLockTFCommand(cf.tfCommand); err != nil {
 			return nil, err
 		}
@@ -113,7 +128,8 @@ func lockParam(args []string, cf *commonFlags, check bool, logger *slogutil.Logg
 	}
 	return &lock.Param{
 		TFCommand: cf.tfCommand,
-		Check:     check,
+		Check:     mode.check,
+		Upgrade:   mode.upgrade,
 		Lock:      lockFile,
 		LockName:  lockName,
 		Dirs:      dirs,
@@ -128,9 +144,9 @@ func validateLockTFCommand(tfCommand string) error {
 	return nil
 }
 
-func runLock(ctx context.Context, args []string, cf *commonFlags, check bool, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env, executor command.Executor) *lockResult {
+func runLock(ctx context.Context, args []string, cf *commonFlags, mode *lockMode, logger *slogutil.Logger, gf *globalFlags, env *cobrautil.Env, executor command.Executor) *lockResult {
 	result := &lockResult{Errors: []string{}, Directories: []*lock.DirResult{}}
-	param, err := lockParam(args, cf, check, logger, gf, env)
+	param, err := lockParam(args, cf, mode, logger, gf, env)
 	if err != nil {
 		result.Errors = append(result.Errors, err.Error())
 		return result
