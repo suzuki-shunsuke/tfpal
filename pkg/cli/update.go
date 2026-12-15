@@ -7,11 +7,15 @@ import (
 	"github.com/suzuki-shunsuke/tfpal/pkg/command"
 )
 
+// updateUsage is the usage of tfpal update without "tfpal ".
+// It is also shown when the path to tf-provider-allowlist-lock.yaml isn't passed.
+const updateUsage = "update [--include <pattern>]... [--exclude <pattern>]... <allowlist-lock-file> [dir ...]"
+
 func newUpdateCommand(logger *slogutil.Logger, env *cobrautil.Env, gf *globalFlags, executor command.Executor) *cobra.Command {
 	cf := &commonFlags{}
 	var include, exclude []string
 	cmd := &cobra.Command{
-		Use:   "update [--include <pattern>]... [--exclude <pattern>]... <allowlist-lock-file> [dir ...]",
+		Use:   updateUsage,
 		Short: "Update the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml",
 		Long: `Update the providers in .terraform.lock.hcl to the latest versions allowed by tf-provider-allowlist-lock.yaml.
 
@@ -57,7 +61,7 @@ Exit codes:
 			if err := cf.validateOutput(); err != nil {
 				return err
 			}
-			mode := &lockMode{upgrade: true, include: include, exclude: exclude, usage: "tfpal update <allowlist-lock-file> [dir ...]"}
+			mode := &lockMode{upgrade: true, include: include, exclude: exclude, usage: "tfpal " + updateUsage}
 			return outputLock(env, logger, gf, cf, runLock(c.Context(), args, cf, mode, logger, gf, env, executor))
 		},
 	}
