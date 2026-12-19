@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/apparentlymart/go-versions v1.0.3
 	github.com/google/go-cmp v0.7.0
-	github.com/hashicorp/hcl/v2 v2.25.0
+	github.com/hashicorp/hcl/v2 v2.26.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/suzuki-shunsuke/cobra-util v0.0.6
