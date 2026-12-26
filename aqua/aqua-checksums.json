@@ -1,28 +1,28 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/anchore/syft/v1.57.2/syft_1.57.2_darwin_amd64.tar.gz",
-      "checksum": "73C6100BC43FBCC1C99AED3428D859C6289C4076BE7E296DDE7E427324C15908",
+      "id": "github_release/github.com/anchore/syft/v1.58.0/syft_1.58.0_darwin_amd64.tar.gz",
+      "checksum": "2C9A9B71CC4437E3CF32A4F1FF05867CB4AFC8A8F7FA93EE1DC4DCD6DE632CC4",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/anchore/syft/v1.57.2/syft_1.57.2_darwin_arm64.tar.gz",
-      "checksum": "38AFBCC03A9D9AFAC2D7572432FD2C435E051E03930582EA90F4710FFB515224",
+      "id": "github_release/github.com/anchore/syft/v1.58.0/syft_1.58.0_darwin_arm64.tar.gz",
+      "checksum": "24818BE31C9473AD791E80802412E0942DA8A2747FACB53432B0C3053A699053",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/anchore/syft/v1.57.2/syft_1.57.2_linux_amd64.tar.gz",
-      "checksum": "AD92BD3EC1B94A3DF01D4D0AEC199AFA9C42B72E86DA436FF5F837914D32706B",
+      "id": "github_release/github.com/anchore/syft/v1.58.0/syft_1.58.0_linux_amd64.tar.gz",
+      "checksum": "8BF6B1B9F1CD0B9EACA595F8F4B45F5D2815850A5B0F78D31FAC0023772D24E8",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/anchore/syft/v1.57.2/syft_1.57.2_linux_arm64.tar.gz",
-      "checksum": "8EFE605309C98798E1EE0CFFDCF8C05CA26819B4CD44C0B03650F1E963E9BDB6",
+      "id": "github_release/github.com/anchore/syft/v1.58.0/syft_1.58.0_linux_arm64.tar.gz",
+      "checksum": "3D9C44F7CE58599D3BD81461DFEC1DB79D0DF5590485376831B079896448B1E2",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/anchore/syft/v1.57.2/syft_1.57.2_windows_amd64.zip",
-      "checksum": "0A10E03FFD124C304FD7E7491262DBA2E5F68EB12378B106D7525146675B2E3A",
+      "id": "github_release/github.com/anchore/syft/v1.58.0/syft_1.58.0_windows_amd64.zip",
+      "checksum": "DED1DC54FFA38B527EC49D075AE3725ED1B772582C0388A848CFDAEBBAE73D5F",
       "algorithm": "sha256"
     },
     {
@@ -56,28 +56,28 @@
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Darwin_all.tar.gz",
-      "checksum": "626CB204A85E69F8863FC46379A741B6AC95316280A275A36C11003CA742A1AD",
+      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.7/goreleaser_Darwin_all.tar.gz",
+      "checksum": "D7CC3BF388F7E9CD5646FB5B24B3F16C88A830F59801195A9BAD3A667EBF93CE",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Linux_arm64.tar.gz",
-      "checksum": "C2186D626995175F51927D895E2A596DD2CF9DA3BE076349A39A20E7E0562B1B",
+      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.7/goreleaser_Linux_arm64.tar.gz",
+      "checksum": "AFD3ADC9721A82A754D79BB0F5E9C985DD763E76B08FA055FCCA4E3630585672",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Linux_x86_64.tar.gz",
-      "checksum": "73322553FCADDE34CB79B8F889D97F08065D9EB33D54AA99A14500FD3C3DEF02",
+      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.7/goreleaser_Linux_x86_64.tar.gz",
+      "checksum": "64E922D54505A8AC65E01B8D494833092C28310C49F4601A41A9D5BC7CDA8553",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Windows_arm64.zip",
-      "checksum": "4545798C0754F4FC313412F9A7D96E696CD3BB3187C5D0AB4D62BF9BABE06875",
+      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.7/goreleaser_Windows_arm64.zip",
+      "checksum": "EA64F5F95F9660D622527622F1E9DBDA681513F773C549358D484740FF3003DB",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.6/goreleaser_Windows_x86_64.zip",
-      "checksum": "1C0A7E20EDA1E5C03218FC115B4DA21044F1657281B1B459DC36FA2FD5B787B2",
+      "id": "github_release/github.com/goreleaser/goreleaser/v2.20.7/goreleaser_Windows_x86_64.zip",
+      "checksum": "7C8EEC455ECC93437EFC4CE64C17D5F59A90F290F6B6C9B98CD91C94954D0C92",
       "algorithm": "sha256"
     },
     {
@@ -131,28 +131,28 @@
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/opentofu/opentofu/v1.13.11/tofu_1.13.11_darwin_amd64.tar.gz",
-      "checksum": "D0710FC9792E7A5FF5B4D5E04A60C509C0BCB36CB85DBCB7C762E63A8C64597B",
+      "id": "github_release/github.com/opentofu/opentofu/v1.13.13/tofu_1.13.13_darwin_amd64.tar.gz",
+      "checksum": "A6AF28FAD7DA89039391E2B5F9B1FC98EA022C974F839F00B12CAEE41A102530",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/opentofu/opentofu/v1.13.11/tofu_1.13.11_darwin_arm64.tar.gz",
-      "checksum": "C8EE182CCAEF2385133724D5267143AA209908F959ABFA90BE327348F21D9C4E",
+      "id": "github_release/github.com/opentofu/opentofu/v1.13.13/tofu_1.13.13_darwin_arm64.tar.gz",
+      "checksum": "ADC367BC4250E6654D937750C45C9D07EAB312ADA42DABBB9C5D52FAAA0E1268",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/opentofu/opentofu/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz",
-      "checksum": "A1A6709A90D0E83A8AD8108DF9A1AEEC7E9D33127670E5A4CCBE244125A79E44",
+      "id": "github_release/github.com/opentofu/opentofu/v1.13.13/tofu_1.13.13_linux_amd64.tar.gz",
+      "checksum": "A3ABFBE70027D0FE860B3C47D8FB4CDC7C306A74CC7FFAF1761CD7A99234088F",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/opentofu/opentofu/v1.13.11/tofu_1.13.11_linux_arm64.tar.gz",
-      "checksum": "F161E2190A1B1C743748BC73ACB2A0D9F139E01334D10FBF5213CED0CF7484AA",
+      "id": "github_release/github.com/opentofu/opentofu/v1.13.13/tofu_1.13.13_linux_arm64.tar.gz",
+      "checksum": "379DF860E3B0961BB78D25762A6EF2B670A461CF40DF4DA9684221B4D9625A8E",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/opentofu/opentofu/v1.13.11/tofu_1.13.11_windows_amd64.tar.gz",
-      "checksum": "FDC03676AC0ECA055F540A09D219E5BCBF01572CDA9AA03649EDE388CD8B385D",
+      "id": "github_release/github.com/opentofu/opentofu/v1.13.13/tofu_1.13.13_windows_amd64.tar.gz",
+      "checksum": "673B2B4CEB26ED53A72FF12F66DEBA083D0F67F6ACEDD37974111A44372173C4",
       "algorithm": "sha256"
     },
     {
@@ -186,58 +186,58 @@
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-darwin-amd64",
-      "checksum": "A91EEBD5824C1D40A2F3FB730A65F470EC0ACF99E5C63DC7B79C322EEB9B5549",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.7/cosign-darwin-amd64",
+      "checksum": "95E7B4DE8EDE9874D7E3550E80BA792341490FA6AD33B8DD704DEC9FA86943B6",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-darwin-arm64",
-      "checksum": "0CE6045C42E9F21427B3A8B70D54B130CA35CDD88A38358CC303FC6FEC7366BA",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.7/cosign-darwin-arm64",
+      "checksum": "B631FE3891235E5359C0564B789B958862B36CB16EF476954CAAC7E57C150522",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-linux-amd64",
-      "checksum": "318A99ADE4156A0C4113AA983B46C0A0830FA7896A096C63121EE47B610A94C6",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.7/cosign-linux-amd64",
+      "checksum": "51C91DE4D1A42872DB0067B48518175E8CB08F6C1D53C21BDC8CB1C552F53AFE",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-linux-arm64",
-      "checksum": "BBB2EBC765F483CF9FAC42DA8763DDDC2B55B350EE12EA0C44A520A6D6D52334",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.7/cosign-linux-arm64",
+      "checksum": "C84AE4E7CF6E53144927A255CC74F160D737D916332D2E78EEC681EC33B90977",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-windows-amd64.exe",
-      "checksum": "0A5ABB35F16B18266D6F3991CB69F8933C4449C1EAFB475AE57BDE554B273DDF",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.7/cosign-windows-amd64.exe",
+      "checksum": "BE12BFD0F59136EA1C044EDBCA976A15B448A931239C58E020EDC90DD6721695",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_darwin_amd64.tar.gz",
-      "checksum": "F5F05FF5DFA6702EDDE54A9A8B9B42E73E7845DA74CF749305F4884C3253F001",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_darwin_amd64.tar.gz",
+      "checksum": "7922A16F6C1ACFF75440EA544FDBE1CF922F1E5523EDD26338BD03BCF4CE0CFB",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_darwin_arm64.tar.gz",
-      "checksum": "CF3AF89361679CE703D85F58631D91A5D7B5C2C295A6D655AAD05B103BA711CD",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_darwin_arm64.tar.gz",
+      "checksum": "A57BA7289BEDF8DAB29DF6216DEA1BF7D988AC38CD3B3B0F4F22340FC9CB53F3",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_linux_amd64.tar.gz",
-      "checksum": "46CC5A6BDCE4F29A67DDD2E6E3D86FEB48C04B8AE7203000ADDAB23A00B33791",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_linux_amd64.tar.gz",
+      "checksum": "24FFA2DEDABF890C6ED288DFB1B5F8E61FCD398F5247AF01CA4F36B7BD2D9CC2",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_linux_arm64.tar.gz",
-      "checksum": "0D493091427FE0F31E597715DB3CE85FACE12DA773F2367983A48A4A35D7023F",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_linux_arm64.tar.gz",
+      "checksum": "EABB0E880BCA5C14F312C84D55E1A03FE4E61F27903BC2E5431F083133C77EF4",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_windows_amd64.zip",
-      "checksum": "F9DB129896D519DC4D2A5E543161CEED2AFD5A96524CF2A3C9B98A3D6F6C3EDC",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_windows_amd64.zip",
+      "checksum": "D8DFF1F6C34FC6D18CD91D1AABE70B4C68386A7A4D03CAA23DEC9191B102B9E6",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_windows_arm64.zip",
-      "checksum": "A03861C4EA9B5A24B362E765AE5F11D53BB63A712CE9A1E12E3189990B1D708D",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_windows_arm64.zip",
+      "checksum": "0737DB088E74E6D7585070F5E107A50CEBC66BFB990351509673057DDF1D736E",
       "algorithm": "sha256"
     },
     {
@@ -296,8 +296,8 @@
       "algorithm": "sha256"
     },
     {
-      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.605.0/registry.yaml",
-      "checksum": "E92609B67AB7971369C47C049701CC136743C25B9518DDD004D0C62413CD02E4",
+      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.610.0/registry.yaml",
+      "checksum": "3BC9BF3A95178037F6DE3FC935A76184B68EF3CF96FB91F49F360F44B4E1E958",
       "algorithm": "sha256"
     }
   ]
